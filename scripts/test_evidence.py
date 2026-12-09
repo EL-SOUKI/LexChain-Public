@@ -1,0 +1,147 @@
+"""Verifica a exportação e a integridade com dados locais do motor."""
+
+from decimal import Decimal, localcontext
+import hashlib
+import json
+from pathlib import Path
+from shutil import copyfile
+import subprocess
+import sys
+from tempfile import TemporaryDirectory
+import unittest
+
+import test_signature_analysis as fixtures
+
+SCRIPTS = Path(__file__).resolve().parent
+
+
+class EvidenceTest(unittest.TestCase):
+    def setUp(self):
+        self.engine = fixtures.SignatureAnalysisTest()
+        self.engine.setUp()
+
+    def test_determinismo_e_precisao(self):
+        from export_evidence import export_evidence
+        from verify_evidence import verify_evidence
+
+        self.engine.rows[1][1] = Decimal("1E-10")
+        analysis = self.engine.analyze()
+        original = export_evidence(analysis)
+        reordered = dict(reversed(list(analysis.items())))
+        with localcontext() as context:
+            context.capitals = 0
+            self.assertEqual(original, export_evidence(reordered))
+            legacy_json = json.loads(json.dumps(analysis, default=str))
+            self.assertEqual(original, export_evidence(legacy_json))
+        stored = json.loads(original)
+        evidence = stored["evidencia"]
+        self.assertEqual(evidence["estimativas"]["estimativa_usd"],
+                         "0.0000024691357802469135780246913578")
+        self.assertEqual(verify_evidence(original), stored["sha256"])
+
+        raw = 2**64 - 1
+        self.engine.tx["meta"]["preTokenBalances"][0] = fixtures.balance(1, fixtures.MINT, 0)
+        self.engine.tx["meta"]["postTokenBalances"][0] = fixtures.balance(1, fixtures.MINT, raw)
+        self.engine.trades[0]["from_token_amount"] = "18446744073709.551615"
+        precise = json.loads(export_evidence(self.engine.analyze()))["evidencia"]
+        quantity = precise["fatos_on_chain"]["quantidades"][0]
+        self.assertEqual(quantity["delta_bruto"], "18446744073709551615")
+        self.assertEqual(quantity["quantidade"], "18446744073709.551615")
+        self.assertEqual(Decimal(precise["estimativas"]["preco_historico_usd"]),
+                         self.engine.rows[1][4])
+
+    def test_dados_ausentes_e_cobertura(self):
+        from export_evidence import export_evidence
+        from verify_evidence import verify_evidence
+
+        self.engine.rows = []
+        result = self.engine.analyze()
+        data = export_evidence(result)
+        evidence = json.loads(data)["evidencia"]
+        self.assertIsNone(evidence["estimativas"]["estimativa_usd"])
+        self.assertIsNone(evidence["estimativas"]["candle_ohlcv"])
+        self.assertIsNone(evidence["fatos_on_chain"]["versao_transacao"])
+        limits = evidence["limitacoes"]
+        self.assertEqual(limits["cotacao_status"], "sem_candle")
+        self.assertEqual(limits["cobertura_horaria"]["intervalos_sem_candle_elegivel"], 24)
+        self.assertEqual(evidence["proveniencia"]["cotacao"]["pool"], fixtures.POOL)
+        verify_evidence(data)
+        del result["slot"]
+        with self.assertRaises(ValueError):
+            export_evidence(result)
+
+    def test_cotacao_indisponivel_preserva_fatos_e_sanitiza_detalhe(self):
+        from export_evidence import export_evidence
+        from signature_analysis import ProbeError
+
+        cg = self.engine.cg
+
+        def unavailable(path, **params):
+            if path.endswith("/ohlcv/hour"):
+                raise ProbeError("erro privado de teste https://exemplo.invalid/")
+            return cg(path, **params)
+
+        self.engine.cg = unavailable
+        data = export_evidence(self.engine.analyze())
+        self.assertNotIn(b"exemplo.invalid", data)
+        evidence = json.loads(data)["evidencia"]
+        self.assertEqual(evidence["limitacoes"]["cotacao_status"], "indisponivel")
+        self.assertIsNone(evidence["limitacoes"]["cobertura_horaria"])
+        self.assertEqual(evidence["fatos_on_chain"]["quantidades"][0]["delta_bruto"], "2")
+
+    def test_adulteracao_e_digest_de_referencia(self):
+        from export_evidence import export_evidence
+        from verify_evidence import verify_evidence
+
+        data = export_evidence(self.engine.analyze())
+        digest = verify_evidence(data)
+        self.assertEqual(verify_evidence(data, digest), digest)
+        with self.assertRaises(ValueError):
+            verify_evidence(data, "0" * 64)
+        with self.assertRaises(ValueError):
+            verify_evidence(data.replace(b'"delta_bruto":"2"', b'"delta_bruto":"3"'))
+        with self.assertRaisesRegex(ValueError, "SHA-256 divergente"):
+            verify_evidence(data.replace(b'"slot":37', b'"slot":38'))
+        with self.assertRaisesRegex(ValueError, "formato canônico"):
+            verify_evidence(data + b"\n")
+        with self.assertRaises(ValueError):
+            verify_evidence(data.replace(b'"sha256":', b'"sha256":"x","sha256":'))
+        with self.assertRaises(ValueError):
+            verify_evidence(data.replace(b'"versao_schema":1', b'"versao_schema":2'))
+
+    def test_rejeita_estrutura_invalida_com_hash_recalculado(self):
+        from export_evidence import export_evidence
+        from verify_evidence import verify_evidence
+
+        stored = json.loads(export_evidence(self.engine.analyze()))
+        del stored["evidencia"]["fatos_on_chain"]["slot"]
+        payload = json.dumps(stored["evidencia"], sort_keys=True, separators=(",", ":"))
+        stored["sha256"] = hashlib.sha256(payload.encode()).hexdigest()
+        bad = json.dumps(stored, sort_keys=True, separators=(",", ":")).encode() + b"\n"
+        with self.assertRaisesRegex(ValueError, "slot"):
+            verify_evidence(bad)
+
+    def test_exporta_relatorio_existente_e_verifica_por_processos_separados(self):
+        analysis = self.engine.analyze()
+        report = {"casos": {"conhecido": {"tentativas": [analysis]}}}
+        source = json.dumps(report, default=str).encode()
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            stored = root / "evidencia.json"
+            export = subprocess.run(
+                [sys.executable, "-B", str(SCRIPTS / "export_evidence.py"), "--case", "conhecido",
+                 "--signature", fixtures.SIGNATURE],
+                input=source, capture_output=True, check=True,
+            )
+            stored.write_bytes(export.stdout)
+            verifier = root / "scripts" / "verify_evidence.py"
+            verifier.parent.mkdir()
+            copyfile(SCRIPTS / verifier.name, verifier)
+            schema = root / "schemas" / "evidence-v1.schema.json"
+            schema.parent.mkdir()
+            copyfile(SCRIPTS.parent / "schemas" / schema.name, schema)
+            command = [sys.executable, "-I", "-B", str(verifier), str(stored)]
+            verify = subprocess.run(command, capture_output=True, check=True)
+            self.assertEqual(verify.stdout.decode().strip(), json.loads(export.stdout)["sha256"])
+            stored.write_bytes(export.stdout.replace(b'"slot":', b'"slot_falso":'))
+            self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)

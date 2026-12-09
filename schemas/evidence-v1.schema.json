@@ -1,0 +1,174 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LexChain Evidência v1",
+  "type": "object",
+  "required": ["evidencia", "sha256"],
+  "properties": {
+    "evidencia": {
+      "type": "object",
+      "required": ["versao_schema", "fatos_on_chain", "estimativas", "limitacoes", "proveniencia"],
+      "properties": {
+        "versao_schema": {"enum": [1]},
+        "fatos_on_chain": {
+          "type": "object",
+          "required": [
+            "rede",
+            "assinatura",
+            "pool",
+            "mint",
+            "mint_contraparte",
+            "slot",
+            "block_time",
+            "timestamp_utc",
+            "versao_transacao",
+            "quantidades"
+          ],
+          "properties": {
+            "rede": {"enum": ["solana"]},
+            "assinatura": {"type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{64,88}$"},
+            "pool": {"type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"},
+            "mint": {"type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"},
+            "mint_contraparte": {"type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"},
+            "slot": {"type": "integer", "minimum": 1},
+            "block_time": {"type": "integer", "minimum": 1},
+            "timestamp_utc": {"type": "string", "pattern": "^[0-9]{4}-[0-9]{2}-[0-9]{2}T[0-9]{2}:[0-9]{2}:[0-9]{2}\\+00:00$"},
+            "versao_transacao": {"enum": [null, "legacy", 0, 1]},
+            "quantidades": {
+              "type": "array",
+              "items": {
+                "type": "object",
+                "required": ["mint", "decimals", "delta_bruto", "quantidade", "indices_correspondentes"],
+                "properties": {
+                  "mint": {"type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"},
+                  "decimals": {"type": "integer", "minimum": 0, "maximum": 255},
+                  "delta_bruto": {"type": "string", "pattern": "^-?[1-9][0-9]{0,19}$"},
+                  "quantidade": {"type": "string", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?(E[+-]?[0-9]+)?$"},
+                  "indices_correspondentes": {"type": "array", "items": {"type": "integer", "minimum": 0}, "minItems": 1}
+                },
+                "additionalProperties": false
+              },
+              "minItems": 2,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false
+        },
+        "estimativas": {
+          "type": "object",
+          "required": ["preco_historico_usd", "estimativa_usd", "candle_ohlcv", "candle_fim", "defasagem_s"],
+          "properties": {
+            "preco_historico_usd": {"type": ["string", "null"], "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?(E[+-]?[0-9]+)?$"},
+            "estimativa_usd": {"type": ["string", "null"], "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?(E[+-]?[0-9]+)?$"},
+            "candle_ohlcv": {
+              "type": ["array", "null"],
+              "minItems": 6,
+              "maxItems": 6,
+              "prefixItems": [
+                {"type": "integer", "minimum": 0},
+                {"type": "string", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?(E[+-]?[0-9]+)?$"},
+                {"type": "string", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?(E[+-]?[0-9]+)?$"},
+                {"type": "string", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?(E[+-]?[0-9]+)?$"},
+                {"type": "string", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?(E[+-]?[0-9]+)?$"},
+                {"type": "string", "pattern": "^-?(0|[1-9][0-9]*)(\\.[0-9]+)?(E[+-]?[0-9]+)?$"}
+              ]
+            },
+            "candle_fim": {"type": ["integer", "null"], "minimum": 0},
+            "defasagem_s": {"type": ["integer", "null"], "minimum": 1, "maximum": 86400}
+          },
+          "additionalProperties": false
+        },
+        "limitacoes": {
+          "type": "object",
+          "required": ["cotacao_status", "cotacao_erro", "cobertura_horaria", "mints_com_contas_ambiguas"],
+          "properties": {
+            "cotacao_status": {"enum": ["estimada", "sem_candle", "ambigua", "indisponivel"]},
+            "cotacao_erro": {
+              "type": ["string", "null"],
+              "pattern": "^(HTTP [0-9]{3}|falha DNS \\(-?[0-9]+\\)|falha de conexão( ou timeout)?|resposta sem JSON válido|mints do gráfico divergem da pool|candle com formato inválido|candles conflitantes no mesmo intervalo|sem candle negociado encerrado nas 24 h anteriores|formato de resposta OHLCV inesperado|detalhe da cotação indisponível)$"
+            },
+            "cobertura_horaria": {
+              "type": ["object", "null"],
+              "required": ["n", "primeiro_inicio", "ultimo_inicio", "intervalos_sem_candle_elegivel"],
+              "properties": {
+                "n": {"type": "integer", "minimum": 0},
+                "primeiro_inicio": {"type": ["integer", "null"], "minimum": 0},
+                "ultimo_inicio": {"type": ["integer", "null"], "minimum": 0},
+                "intervalos_sem_candle_elegivel": {"type": "integer", "minimum": 0, "maximum": 24}
+              },
+              "additionalProperties": false
+            },
+            "mints_com_contas_ambiguas": {
+              "type": "array",
+              "items": {"type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"},
+              "minItems": 0,
+              "maxItems": 2
+            }
+          },
+          "additionalProperties": false
+        },
+        "proveniencia": {
+          "type": "object",
+          "required": ["transacao", "trade", "cotacao"],
+          "properties": {
+            "transacao": {
+              "type": "object",
+              "required": ["provedor", "metodo", "opcoes"],
+              "properties": {
+                "provedor": {"enum": ["Solana RPC"]},
+                "metodo": {"enum": ["getTransaction"]},
+                "opcoes": {
+                  "type": "object",
+                  "required": ["encoding", "commitment", "maxSupportedTransactionVersion"],
+                  "properties": {
+                    "encoding": {"enum": ["jsonParsed"]},
+                    "commitment": {"enum": ["finalized"]},
+                    "maxSupportedTransactionVersion": {"enum": [1]}
+                  },
+                  "additionalProperties": false
+                }
+              },
+              "additionalProperties": false
+            },
+            "trade": {
+              "type": "object",
+              "required": ["provedor", "endpoint"],
+              "properties": {
+                "provedor": {"enum": ["CoinGecko Pro"]},
+                "endpoint": {"type": "string", "pattern": "^/pools/[1-9A-HJ-NP-Za-km-z]{32,44}/trades(/range)?$"}
+              },
+              "additionalProperties": false
+            },
+            "cotacao": {
+              "type": "object",
+              "required": [
+                "provedor",
+                "endpoint",
+                "pool",
+                "mint",
+                "moeda",
+                "intervalo_s",
+                "before_timestamp",
+                "idade_maxima_s"
+              ],
+              "properties": {
+                "provedor": {"enum": ["CoinGecko Pro"]},
+                "endpoint": {"type": "string", "pattern": "^/pools/[1-9A-HJ-NP-Za-km-z]{32,44}/ohlcv/hour$"},
+                "pool": {"type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"},
+                "mint": {"type": "string", "pattern": "^[1-9A-HJ-NP-Za-km-z]{32,44}$"},
+                "moeda": {"enum": ["USD"]},
+                "intervalo_s": {"enum": [3600]},
+                "before_timestamp": {"type": "integer", "minimum": -1},
+                "idade_maxima_s": {"enum": [86400]}
+              },
+              "additionalProperties": false
+            }
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "sha256": {"type": "string", "pattern": "^[0-9a-f]{64}$"}
+  },
+  "additionalProperties": false
+}

@@ -1,0 +1,27 @@
+test_adulteracao_e_digest_de_referencia (test_evidence.EvidenceTest.test_adulteracao_e_digest_de_referencia) ... ok
+test_cotacao_indisponivel_preserva_fatos_e_sanitiza_detalhe (test_evidence.EvidenceTest.test_cotacao_indisponivel_preserva_fatos_e_sanitiza_detalhe) ... ok
+test_dados_ausentes_e_cobertura (test_evidence.EvidenceTest.test_dados_ausentes_e_cobertura) ... ok
+test_determinismo_e_precisao (test_evidence.EvidenceTest.test_determinismo_e_precisao) ... ok
+test_exporta_relatorio_existente_e_verifica_por_processos_separados (test_evidence.EvidenceTest.test_exporta_relatorio_existente_e_verifica_por_processos_separados) ... ok
+test_rejeita_estrutura_invalida_com_hash_recalculado (test_evidence.EvidenceTest.test_rejeita_estrutura_invalida_com_hash_recalculado) ... ok
+test_fluxo_com_fontes_simuladas (test_mission_00.MissionTest.test_fluxo_com_fontes_simuladas) ... ok
+test_ignora_candle_futuro_parcial_sem_volume_e_antigo (test_mission_00.MissionTest.test_ignora_candle_futuro_parcial_sem_volume_e_antigo) ... ok
+test_quantidades_inteiras_e_com_sinal (test_mission_00.MissionTest.test_quantidades_inteiras_e_com_sinal) ... ok
+test_rejeita_mint_timestamp_e_quantidade_divergentes (test_mission_00.MissionTest.test_rejeita_mint_timestamp_e_quantidade_divergentes) ... ok
+test_candle_conflitante_impede_estimativa (test_signature_analysis.SignatureAnalysisTest.test_candle_conflitante_impede_estimativa) ... ok
+test_cotacao_ausente_preserva_quantidades (test_signature_analysis.SignatureAnalysisTest.test_cotacao_ausente_preserva_quantidades) ... ok
+test_erro_do_provedor_de_cotacao_preserva_correlacao (test_signature_analysis.SignatureAnalysisTest.test_erro_do_provedor_de_cotacao_preserva_correlacao) ... ok
+test_indice_com_outro_mint_nao_vira_saldo_zero (test_signature_analysis.SignatureAnalysisTest.test_indice_com_outro_mint_nao_vira_saldo_zero) ... ok
+test_multiplas_contas_candidatas_ficam_explicitas (test_signature_analysis.SignatureAnalysisTest.test_multiplas_contas_candidatas_ficam_explicitas) ... ok
+test_quantidade_fracionaria_abaixo_da_unidade_minima_nao_arredonda (test_signature_analysis.SignatureAnalysisTest.test_quantidade_fracionaria_abaixo_da_unidade_minima_nao_arredonda) ... ok
+test_rejeita_assinatura_secundaria_e_transacao_com_falha (test_signature_analysis.SignatureAnalysisTest.test_rejeita_assinatura_secundaria_e_transacao_com_falha) ... ok
+test_rpc_sanitiza_erros_e_preserva_resultado_nulo (test_signature_analysis.SignatureAnalysisTest.test_rpc_sanitiza_erros_e_preserva_resultado_nulo) ... ok
+test_rpc_sem_timestamp_ou_meta (test_signature_analysis.SignatureAnalysisTest.test_rpc_sem_timestamp_ou_meta) ... ok
+test_trade_ausente_ou_ambiguo (test_signature_analysis.SignatureAnalysisTest.test_trade_ausente_ou_ambiguo) ... ok
+test_versao_desconhecida_e_transacao_ausente (test_signature_analysis.SignatureAnalysisTest.test_versao_desconhecida_e_transacao_ausente) ... ok
+test_versoes_aceitas_e_preco_exato (test_signature_analysis.SignatureAnalysisTest.test_versoes_aceitas_e_preco_exato) ... ok
+
+----------------------------------------------------------------------
+Ran 22 tests in 0.151s
+
+OK
