@@ -57,3 +57,10 @@ O motor reutilizável `scripts.signature_analysis.analyze_signature` recebe a as
 ## Recomendação
 
 Para o aceite da Missão 1, registre e reexecute as três assinaturas fixas em um ambiente com acesso aos provedores. Use o FTT para medir o comportamento com baixa liquidez e registre explicitamente a ausência de preço quando a janela de 24 horas estiver vazia. Se a consulta com fontes inativas divergir, verifique a pool de origem antes de atribuir o resultado à pool de FTT.
+
+### Regressões de vínculo SPL por pool
+
+A correlação passou a validar os índices SPL e exigir propriedade pela pool ou
+transferências CPI exatas na mesma invocação. A suíte local executou 34 testes
+com fixtures, incluindo os 27 existentes. As regressões distinguem deltas
+emprestados de pernas com contas SPL distintas. Sem novas consultas externas.

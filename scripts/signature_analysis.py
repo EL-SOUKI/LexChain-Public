@@ -19,7 +19,7 @@ class ProbeError(Exception):
     """Erro com mensagem sanitizada."""
 
 
-def token_deltas(meta, mint):
+def token_deltas(meta, mint, *, account_count):
     before, after = meta.get("preTokenBalances"), meta.get("postTokenBalances")
     if before is None or after is None:
         raise ProbeError("RPC sem saldos SPL")
@@ -29,18 +29,29 @@ def token_deltas(meta, mint):
         amounts = {}
         for row in rows:
             idx = row["accountIndex"]
-            if type(idx) is not int or idx < 0 or idx in amounts:
+            if type(idx) is not int or not 0 <= idx < account_count or idx in amounts:
                 raise ProbeError("índice SPL inválido ou ambíguo")
-            amounts[idx] = (row["mint"], row["uiTokenAmount"])
+            amounts[idx] = (row["mint"], row["uiTokenAmount"], row.get("owner"))
         sides.append(amounts)
     pre, post = sides
     for idx in pre.keys() & post.keys():
         if pre[idx][0] != post[idx][0] and mint in (pre[idx][0], post[idx][0]):
             raise ProbeError("mint SPL divergente no mesmo índice")
+    owners = {}
+    for idx in pre.keys() | post.keys():
+        observed = [side[idx][2] for side in sides
+                    if idx in side and side[idx][0] == mint]
+        if not observed:
+            continue
+        known = {owner for owner in observed if owner is not None}
+        if len(known) > 1:
+            raise ProbeError("proprietário SPL divergente no mesmo índice")
+        if known and None not in observed:
+            owners[idx] = known.pop()
     relevant = []
     for side in sides:
         balances = {}
-        for idx, (address, amount) in side.items():
+        for idx, (address, amount, _) in side.items():
             if address != mint:
                 continue
             precision, raw = amount["decimals"], amount["amount"]
@@ -54,11 +65,68 @@ def token_deltas(meta, mint):
     if len(decimals) != 1:
         raise ProbeError("mint ausente nos saldos ou decimals divergentes no RPC")
     pre, post = relevant
-    return decimals.pop(), {idx: post.get(idx, 0) - pre.get(idx, 0)
-                            for idx in pre.keys() | post.keys()}
+    deltas = {idx: post.get(idx, 0) - pre.get(idx, 0) for idx in pre.keys() | post.keys()}
+    return decimals.pop(), deltas, owners
 
 
-def correlate(tx, trade, pool, mint, decimals, quote_mint=USDC, quote_decimals=6):
+def pool_transfer_frames(message, meta, pool, known_pools):
+    """Agrupa CPIs SPL diretas por invocação que referencia uma única pool."""
+    outer = message.get("instructions", [])
+    for group in meta.get("innerInstructions") or []:
+        index = group["index"]
+        if type(index) is not int or not 0 <= index < len(outer):
+            continue
+        stack = [(outer[index], [])]
+        frames = list(stack)
+        for ix in group["instructions"]:
+            depth = ix.get("stackHeight")
+            if type(depth) is not int or not 2 <= depth <= len(stack) + 1:
+                # Sem hierarquia confiável, nenhuma transferência do grupo é atribuída.
+                frames.clear()
+                break
+            del stack[depth - 1:]
+            if ix.get("program") in ("spl-token", "spl-token-2022"):
+                parsed = ix.get("parsed", {})
+                if parsed.get("type") in ("transfer", "transferChecked"):
+                    stack[-1][1].append(parsed["info"])
+            frame = (ix, [])
+            stack.append(frame)
+            frames.append(frame)
+        for ix, transfers in frames:
+            accounts = set(ix.get("accounts", []))
+            if transfers and accounts & known_pools == {pool}:
+                yield accounts, transfers
+
+
+def pool_transfer_matches(message, meta, pool, known_pools, candidates, evidence):
+    """Exige os dois movimentos exatos na mesma invocação da pool."""
+    keys = [key["pubkey"] for key in message["accountKeys"]]
+    matches = []
+    for accounts, transfers in pool_transfer_frames(message, meta, pool, known_pools):
+        if len(transfers) != 2:
+            continue
+        frame_matches = []
+        for item, options in zip(evidence, candidates):
+            incoming = item["delta_bruto"] > 0
+            expected = str(abs(item["delta_bruto"]))
+            endpoint = "destination" if incoming else "source"
+            frame_matches.append(sorted(idx for idx, owner in options.items()
+                                        if owner not in known_pools - {pool}
+                                        and keys[idx] in accounts
+                                        and any(transfer[endpoint] == keys[idx]
+                                                and transfer["source"] in accounts
+                                                and transfer["destination"] in accounts
+                                                and transfer["source"] != transfer["destination"]
+                                                and transfer.get("mint", item["mint"]) == item["mint"]
+                                                and transfer.get("amount", transfer.get("tokenAmount", {}).get("amount")) == expected
+                                                for transfer in transfers)))
+        if all(frame_matches):
+            matches.append(frame_matches)
+    return matches[0] if len(matches) == 1 and all(len(side) == 1 for side in matches[0]) else None
+
+
+def correlate(tx, trade, pool, mint, decimals, quote_mint=USDC, quote_decimals=6,
+              *, known_pools=()):
     signature = trade["tx_hash"]
     event = datetime.fromisoformat(trade["block_timestamp"].replace("Z", "+00:00"))
     meta = tx["meta"]
@@ -72,6 +140,7 @@ def correlate(tx, trade, pool, mint, decimals, quote_mint=USDC, quote_decimals=6
     if pair != {mint, quote_mint} or trade.get("is_anomalous"):
         raise ProbeError("trade anômalo ou par divergente")
     evidence = []
+    candidates = []
     for side in ("from", "to"):
         address = trade[f"{side}_token_address"]
         amount = trade[f"{side}_token_amount"]
@@ -81,7 +150,8 @@ def correlate(tx, trade, pool, mint, decimals, quote_mint=USDC, quote_decimals=6
             units = Decimal(amount)
         except InvalidOperation:
             raise ProbeError("quantidade inválida") from None
-        precision, deltas = token_deltas(meta, address)
+        precision, deltas, owners = token_deltas(
+            meta, address, account_count=len(message["accountKeys"]))
         if not units.is_finite() or units <= 0 or not -precision <= units.adjusted() <= 19 - precision:
             raise ProbeError("quantidade inválida ou arredondada")
         # Um saldo SPL cabe em 20 dígitos. Qualquer perda de precisão invalida o trade.
@@ -98,12 +168,21 @@ def correlate(tx, trade, pool, mint, decimals, quote_mint=USDC, quote_decimals=6
             raise ProbeError("decimals divergentes entre RPC e referência")
         # Um delta positivo corresponde ao token que a pool recebe no swap.
         expected = int(raw) if side == "from" else -int(raw)
-        matches = sorted(idx for idx, delta in deltas.items() if delta == expected)
-        if not matches:
+        matching = {idx: owners.get(idx) for idx, delta in deltas.items() if delta == expected}
+        if not matching:
             raise ProbeError(f"delta SPL incompatível ({side})")
+        candidates.append(matching)
         evidence.append({"mint": address, "lado_trade": side, "quantidade": units,
-                         "decimals": precision, "delta_bruto": expected,
-                         "indices_correspondentes": matches, "conta_ambigua": len(matches) > 1})
+                         "decimals": precision, "delta_bruto": expected})
+
+    direct = [sorted(idx for idx, owner in options.items() if owner == pool)
+              for options in candidates]
+    matches = direct if all(direct) else pool_transfer_matches(
+        message, meta, pool, set(known_pools) | {pool}, candidates, evidence)
+    if matches is None:
+        raise ProbeError("deltas SPL sem vínculo verificável com a pool")
+    for item, indices in zip(evidence, matches):
+        item.update(indices_correspondentes=indices, conta_ambigua=len(indices) > 1)
     return evidence
 
 
@@ -135,9 +214,10 @@ def token_decimals(cg, mint):
     return decimals
 
 
-def load_market(cg, pool, mint, quote_mint):
+def load_market(cg, pool, mint, quote_mint, *, market=None):
     decimals = token_decimals(cg, mint)
-    market = cg(f"/pools/{pool}")["data"]
+    if market is None:
+        market = cg(f"/pools/{pool}")["data"]
     pair = {market["relationships"][f"{side}_token"]["data"]["id"]
             for side in ("base", "quote")}
     if market["attributes"]["address"] != pool or pair != {
@@ -227,7 +307,7 @@ def historical_quote(cg, path, pool, mint, quote_mint, timestamp, quantity):
 
 
 def analyze_signature(signature, *, pool, mint, cg, rpc, quote_mint=USDC,
-                      market=None, trades=None):
+                      market=None, trades=None, known_pools=()):
     """Analisa swap da mainnet com clientes CoinGecko Pro e RPC já validados.
 
     Falhas na correlação geram ProbeError. Falhas de cotação preservam os dados
@@ -257,7 +337,8 @@ def analyze_signature(signature, *, pool, mint, cg, rpc, quote_mint=USDC,
         trade = trades[0]
         if trade["tx_hash"] != signature:
             raise ProbeError("trade retornou assinatura divergente")
-        amounts = correlate(tx, trade, pool, mint, decimals, quote_mint, quote_decimals)
+        amounts = correlate(tx, trade, pool, mint, decimals, quote_mint, quote_decimals,
+                            known_pools=known_pools)
         quantity = next(item["quantidade"] for item in amounts if item["mint"] == mint)
         quote = historical_quote(cg, f"{pool_path}/ohlcv/hour", pool,
                                  mint, quote_mint, timestamp, quantity)

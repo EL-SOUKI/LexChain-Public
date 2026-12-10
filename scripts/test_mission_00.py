@@ -11,8 +11,8 @@ SIGNATURE = "2" * 88
 TIMESTAMP = 4 * HOUR + 30
 
 
-def balance(index, mint, raw, decimals=6):
-    return {"accountIndex": index, "mint": mint,
+def balance(index, mint, raw, decimals=6, owner=POOL):
+    return {"accountIndex": index, "mint": mint, "owner": owner,
             "uiTokenAmount": {"amount": str(raw), "decimals": decimals}}
 
 
@@ -20,7 +20,8 @@ def transaction():
     return {
         "slot": 37, "blockTime": TIMESTAMP,
         "transaction": {"signatures": [SIGNATURE],
-                        "message": {"accountKeys": [{"pubkey": POOL}]}},
+                        "message": {"accountKeys": [{"pubkey": key} for key in
+                                                   (POOL, "6" * 32, "7" * 32, "8" * 32)]}},
         "meta": {
             "err": None,
             "preTokenBalances": [balance(1, MINT, 200), balance(2, USDC, 7)],

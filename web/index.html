@@ -1,0 +1,74 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>LexChain — Solana swap evidence</title>
+  <link rel="stylesheet" href="/style.css">
+  <script src="/app.js" defer></script>
+</head>
+<body>
+  <header class="top"><div class="shell top-inner">
+    <a class="brand" href="/">Lex<span>Chain</span></a>
+    <a class="nav" href="#verify">Verify evidence <span aria-hidden="true">↗</span></a>
+  </div></header>
+  <main>
+    <section class="hero">
+      <div class="shell">
+        <p class="network"><span></span> Solana mainnet</p>
+        <h1>Solana swap<br>evidence</h1>
+        <p class="intro">Trace a finalized swap from its transaction signature. Review corroborated token movements, historical pricing and coverage.</p>
+        <form id="analysis">
+          <label for="signature">Transaction signature</label>
+          <div class="input-row">
+            <input id="signature" name="signature" placeholder="Paste a Solana transaction signature" spellcheck="false" autocomplete="off" required>
+            <button type="submit">Analyze swap <span aria-hidden="true">→</span></button>
+          </div>
+        </form>
+        <p id="analysis-status" class="status" role="status"></p>
+        <div id="pool-choice" hidden>
+          <label for="pool">Corroborated pool</label>
+          <select id="pool"></select>
+        </div>
+      </div>
+    </section>
+    <div class="shell workspace">
+      <section id="result" hidden aria-labelledby="report-title">
+        <div class="section-header">
+          <h2 id="report-title">Pool evidence report</h2>
+          <button id="download" type="button" class="secondary">Download JSON ↓</button>
+        </div>
+        <p id="partial-notice" hidden>This report covers the selected pool leg only. The transaction contains multiple corroborated pool legs. JSON export is unavailable for this view.</p>
+        <section class="facts"><h3>Corroborated on-chain facts</h3><dl id="facts"></dl>
+          <div class="table-wrap"><table>
+            <caption>SPL token movements</caption>
+            <thead><tr><th scope="col">Mint</th><th scope="col">Amount</th><th scope="col">Raw delta</th><th scope="col">Account indices</th></tr></thead>
+            <tbody id="amounts"></tbody>
+          </table></div>
+        </section>
+        <div class="report-grid">
+          <section><h3>Historical estimate</h3><dl id="estimate"></dl></section>
+          <section><h3>Hourly coverage</h3><dl id="coverage"></dl></section>
+          <section><h3>Limitations</h3><ul id="limitations"></ul></section>
+        </div>
+        <dl id="digest" class="digest"></dl>
+      </section>
+      <section id="verify" aria-labelledby="verify-title">
+        <div>
+          <h2 id="verify-title">Verify evidence</h2>
+          <p>Check a LexChain JSON file against its embedded SHA-256 and schema. Use a trusted reference digest to detect replacement of both the evidence and its embedded digest.</p>
+        </div>
+        <form id="verification">
+          <label for="file">Evidence JSON file</label>
+          <input id="file" type="file" accept=".json,application/json" required>
+          <label for="reference">Trusted SHA-256 <span class="optional">(optional)</span></label>
+          <input id="reference" placeholder="64 hexadecimal characters" maxlength="64" spellcheck="false" autocomplete="off">
+          <button type="submit" class="secondary">Verify integrity</button>
+          <p id="verify-status" class="status" role="status"></p>
+        </form>
+      </section>
+    </div>
+  </main>
+  <footer class="shell">LexChain <span>·</span> Evidence schema v1</footer>
+</body>
+</html>
