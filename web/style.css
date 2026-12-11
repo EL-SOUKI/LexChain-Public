@@ -47,6 +47,7 @@ button span { margin-left: .5rem; }
 .workspace { padding-block: 2.5rem; }
 #result { margin-bottom: 2.5rem; }
 .section-header { margin-bottom: 1.25rem; flex-wrap: wrap; }
+.download-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
 #partial-notice { padding: .8rem 1rem; background: #faf0d8; border-radius: .42rem; }
 .secondary { background: #e5efe4; border-color: #becfc2; }
 .facts, .report-grid > section, #verify { background: #fcfdfa; border: 1px solid var(--line); border-radius: .65rem; padding: clamp(1rem, 3vw, 1.6rem); min-width: 0; }

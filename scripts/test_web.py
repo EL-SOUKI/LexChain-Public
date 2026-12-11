@@ -9,6 +9,7 @@ import unittest
 from mission_00 import ProbeError
 from test_mission_00 import MINT as OTHER, SIGNATURE, TIMESTAMP, USDC, balance, trade, transaction
 from test_pool_correlation import PDA, USER_IN, USER_OUT, transfer
+from verify_evidence import verify_evidence
 from web_mvp import discover, request_handler
 
 POOL, MINT, SECOND = "4" * 32, "5" * 32, "9" * 32
@@ -89,6 +90,7 @@ class WebTest(unittest.TestCase):
         self.handler(streams, ("127.0.0.1", 0), None)
         response = HTTPResponse(SimpleNamespace(makefile=lambda _: BytesIO(streams.response.getvalue())))
         response.begin()
+        self.response_headers = response.headers
         return response.status, response.read()
 
     def analyze(self, signature=SIGNATURE):
@@ -146,7 +148,7 @@ class WebTest(unittest.TestCase):
         self.assertEqual(self.analyze()[0], 404)
         self.assertFalse(any(path.endswith("/ohlcv/hour") for path in self.fixture.calls))
 
-    def test_disjoint_pool_legs_require_explicit_selection(self):
+    def use_disjoint_pool_legs(self):
         self.add_second_pool()
         tx = self.fixture.tx
         tx["transaction"]["message"]["accountKeys"].extend(
@@ -155,6 +157,9 @@ class WebTest(unittest.TestCase):
             balance(5, MINT, 10, owner=SECOND), balance(6, USDC, 20, owner=SECOND)]
         tx["meta"]["postTokenBalances"] += [
             balance(5, MINT, 12, owner=SECOND), balance(6, USDC, 19, owner=SECOND)]
+
+    def test_disjoint_pool_legs_require_explicit_selection(self):
+        self.use_disjoint_pool_legs()
         status, data = self.analyze()
         self.assertEqual(status, 409)
         payload = json.loads(data)
@@ -167,6 +172,59 @@ class WebTest(unittest.TestCase):
                            leg["evidencia"]["fatos_on_chain"]["quantidades"]] for leg in legs],
                          [[[1], [2]], [[5], [6]]])
         self.assertEqual(self.fixture.calls.count("getTransaction"), 1)
+
+    def test_downloads_canonical_v2_for_each_selected_leg(self):
+        self.use_disjoint_pool_legs()
+        status, data = self.analyze()
+        self.assertEqual(status, 409)
+        payload = json.loads(data)
+        self.assertEqual(set(payload["downloads"]), {POOL, SECOND})
+        before = self.fixture.calls.copy()
+        for report, selected, other in zip(payload["pools"], (POOL, SECOND), (SECOND, POOL)):
+            downloaded = payload["downloads"][selected].encode("utf-8")
+            self.assertEqual(json.loads(downloaded), report)
+            self.assertEqual(report["evidencia"]["versao_schema"], 2)
+            self.assertEqual(report["evidencia"]["escopo"], {
+                "tipo": "perna_pool", "pool_selecionada": selected,
+                "outras_pools_corroboradas": [other], "operacao_completa": False,
+            })
+            self.assertEqual(verify_evidence(downloaded, report["sha256"]), report["sha256"])
+            self.assertEqual(self.call("POST", "/api/verify", downloaded,
+                                       {"Content-Type": "application/json"})[0], 200)
+        self.assertEqual(self.fixture.calls, before)
+
+    def test_pdf_download_uses_selected_validated_artifact(self):
+        self.use_disjoint_pool_legs()
+        _, body = self.analyze()
+        payload = json.loads(body)
+        before = self.fixture.calls.copy()
+        for report in payload["pools"]:
+            pool = report["evidencia"]["fatos_on_chain"]["pool"]
+            data = payload["downloads"][pool]
+            headers = {"Content-Type": "application/json",
+                       "X-Expected-SHA256": report["sha256"]}
+            status, pdf = self.call("POST", "/api/pdf", data, headers)
+            self.assertEqual(status, 200)
+            self.assertEqual(self.response_headers.get_content_type(), "application/pdf")
+            self.assertIn("attachment", self.response_headers["Content-Disposition"])
+            self.assertTrue(pdf.startswith(b"%PDF-"))
+            self.assertIn(report["sha256"].encode(), pdf)
+            self.assertIn(f"({pool}) Tj".encode(), pdf)
+            self.assertEqual(self.call("POST", "/api/pdf", data + "\n", headers)[0], 422)
+            other = SECOND if pool == POOL else POOL
+            self.assertEqual(self.call("POST", "/api/pdf", payload["downloads"][other], headers)[0], 422)
+        self.assertEqual(self.fixture.calls, before)
+
+    def test_single_leg_does_not_claim_complete_operation(self):
+        self.add_second_pool()  # Metadados existem, mas os deltas desta pool não foram corroborados.
+        status, data = self.analyze()
+        self.assertEqual(status, 200)
+        evidence = json.loads(data)["evidencia"]
+        self.assertEqual(evidence["versao_schema"], 2)
+        self.assertEqual(evidence["escopo"], {
+            "tipo": "perna_pool", "pool_selecionada": POOL,
+            "outras_pools_corroboradas": [], "operacao_completa": False,
+        })
 
     def test_discovers_pair_without_usdc(self):
         self.fixture.counter = "8" * 32

@@ -1,0 +1,38 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "LexChain Evidência v2",
+  "type": "object",
+  "required": ["evidencia", "sha256"],
+  "properties": {
+    "evidencia": {
+      "type": "object",
+      "required": ["versao_schema", "fatos_on_chain", "estimativas", "limitacoes", "proveniencia", "escopo"],
+      "properties": {
+        "versao_schema": {"enum": [2]},
+        "fatos_on_chain": {"$ref": "evidence-v1.schema.json#/properties/evidencia/properties/fatos_on_chain"},
+        "estimativas": {"$ref": "evidence-v1.schema.json#/properties/evidencia/properties/estimativas"},
+        "limitacoes": {"$ref": "evidence-v1.schema.json#/properties/evidencia/properties/limitacoes"},
+        "proveniencia": {"$ref": "evidence-v1.schema.json#/properties/evidencia/properties/proveniencia"},
+        "escopo": {
+          "type": "object",
+          "required": ["tipo", "pool_selecionada", "outras_pools_corroboradas", "operacao_completa"],
+          "properties": {
+            "tipo": {"enum": ["perna_pool"]},
+            "pool_selecionada": {"$ref": "evidence-v1.schema.json#/properties/evidencia/properties/fatos_on_chain/properties/pool"},
+            "outras_pools_corroboradas": {
+              "type": "array",
+              "minItems": 0,
+              "uniqueItems": true,
+              "items": {"$ref": "evidence-v1.schema.json#/properties/evidencia/properties/fatos_on_chain/properties/pool"}
+            },
+            "operacao_completa": {"enum": [false]}
+          },
+          "additionalProperties": false
+        }
+      },
+      "additionalProperties": false
+    },
+    "sha256": {"$ref": "evidence-v1.schema.json#/properties/sha256"}
+  },
+  "additionalProperties": false
+}

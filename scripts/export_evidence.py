@@ -40,8 +40,8 @@ def _quote_error(analysis):
     return "detalhe da cotação indisponível"
 
 
-def export_evidence(analysis):
-    """Retorna os bytes canônicos de um resultado de analyze_signature."""
+def export_evidence(analysis, *, other_pools=None):
+    """Exporta v1 por padrão ou v2 com a lista de outras pools corroboradas."""
     try:
         amounts = analysis["quantidades"]
         facts = {key: analysis[key] for key in (
@@ -81,6 +81,14 @@ def export_evidence(analysis):
             },
             "proveniencia": analysis["proveniencia"],
         }
+        if other_pools is not None:
+            evidence["versao_schema"] = 2
+            evidence["escopo"] = {
+                "tipo": "perna_pool",
+                "pool_selecionada": facts["pool"],
+                "outras_pools_corroboradas": sorted(other_pools),
+                "operacao_completa": False,
+            }
     except KeyError:
         raise ValueError("campo obrigatório ausente na análise") from None
     except (AttributeError, TypeError, IndexError):

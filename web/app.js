@@ -6,8 +6,10 @@ const verification = byId("verification");
 const result = byId("result");
 const poolChoice = byId("pool-choice");
 const poolSelect = byId("pool");
-let poolReports = [];
-let evidenceFile;
+const pdfButton = byId("download-pdf");
+const downloadStatus = byId("download-status");
+const poolChoices = new Map();
+let activeEvidence;
 
 function status(form, message, state = "") {
   const output = form.querySelector(".status") || byId("analysis-status");
@@ -36,15 +38,21 @@ function utc(seconds) {
   return seconds == null ? null : new Date(seconds * 1000).toISOString();
 }
 
-function render({ evidencia: evidence, sha256 }, partial = false) {
+function render({ evidencia: evidence, sha256 }, file) {
   const facts = evidence.fatos_on_chain;
   const quote = evidence.estimativas;
   const limits = evidence.limitacoes;
   const coverage = limits.cobertura_horaria;
+  const otherPools = evidence.escopo?.outras_pools_corroboradas;
+  activeEvidence = file ? { file, sha256 } : undefined;
+  pdfButton.hidden = !file;
+  pdfButton.disabled = false;
+  downloadStatus.hidden = true;
   fields("facts", [
     ["Signature", facts.assinatura], ["Finalized slot", facts.slot],
     ["Event time (UTC)", facts.timestamp_utc], ["Transaction version", facts.versao_transacao],
-    ["Pool", facts.pool], ["Priced mint", facts.mint], ["Counterparty mint", facts.mint_contraparte],
+    ["Selected pool", facts.pool], ["Priced mint", facts.mint], ["Counterparty mint", facts.mint_contraparte],
+    ...(otherPools ? [["Other corroborated pools", otherPools.join(", ") || "None found"]] : []),
   ]);
   const amounts = byId("amounts");
   amounts.replaceChildren();
@@ -77,9 +85,8 @@ function render({ evidencia: evidence, sha256 }, partial = false) {
   for (const mint of limits.mints_com_contas_ambiguas) {
     add(limitations, "li", "Multiple SPL accounts match the delta for mint " + mint + ".");
   }
-  add(limitations, "li", "Amounts apply to this pool. Discovery depends on indexed trades and may miss other route legs.");
-  byId("partial-notice").hidden = !partial;
-  byId("download").hidden = partial;
+  add(limitations, "li", "Discovery depends on indexed trades and may miss other route legs.");
+  byId("download").hidden = !file;
   fields("digest", [["Evidence SHA-256", sha256]]);
   result.hidden = false;
 }
@@ -91,17 +98,17 @@ async function post(path, body, headers = {}) {
 }
 
 poolSelect.addEventListener("change", () => {
-  const report = poolReports.find(({ evidencia }) =>
-    evidencia.fatos_on_chain.pool === poolSelect.value);
-  if (report) render(report, true);
+  const choice = poolChoices.get(poolSelect.value);
+  activeEvidence = undefined;
+  if (choice) render(choice.report, choice.file);
   else result.hidden = true;
 });
 
 analysis.addEventListener("submit", async (event) => {
   event.preventDefault();
   result.hidden = true;
-  evidenceFile = undefined;
-  poolReports = [];
+  activeEvidence = undefined;
+  poolChoices.clear();
   poolChoice.hidden = true;
   const signature = byId("signature").value.trim();
   if (!/^[1-9A-HJ-NP-Za-km-z]{64,88}$/.test(signature)) {
@@ -116,11 +123,13 @@ analysis.addEventListener("submit", async (event) => {
     if (!response.ok) {
       const data = await response.json();
       if (response.status === 409 && data.scope === "pool_leg") {
-        poolReports = data.pools;
         poolSelect.replaceChildren();
         add(poolSelect, "option", "Select a pool").value = "";
-        for (const { evidencia } of poolReports) {
-          const pool = evidencia.fatos_on_chain.pool;
+        for (const report of data.pools) {
+          const pool = report.evidencia.fatos_on_chain.pool;
+          const canonical = data.downloads?.[pool];
+          const file = canonical && new Blob([canonical], { type: "application/json" });
+          poolChoices.set(pool, { report, file });
           add(poolSelect, "option", pool).value = pool;
         }
         poolChoice.hidden = false;
@@ -133,8 +142,7 @@ analysis.addEventListener("submit", async (event) => {
     }
     const file = await response.blob();
     const report = JSON.parse(await file.text());
-    render(report);
-    evidenceFile = file;
+    render(report, file);
     status(analysis, "Evidence report ready.");
   } catch {
     status(analysis, "Analysis could not be completed. Try again.", "error");
@@ -143,14 +151,38 @@ analysis.addEventListener("submit", async (event) => {
   }
 });
 
-byId("download").addEventListener("click", () => {
-  if (!evidenceFile) return;
-  const url = URL.createObjectURL(evidenceFile);
+function download(file, name) {
+  const url = URL.createObjectURL(file);
   const link = document.createElement("a");
   link.href = url;
-  link.download = "lexchain-evidence.json";
+  link.download = name;
   link.click();
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+byId("download").addEventListener("click", () => {
+  if (activeEvidence) download(activeEvidence.file, "lexchain-evidence.json");
+});
+
+pdfButton.addEventListener("click", async () => {
+  const evidence = activeEvidence;
+  if (!evidence || pdfButton.disabled) return;
+  pdfButton.disabled = true;
+  downloadStatus.hidden = true;
+  try {
+    const response = await post("/api/pdf", evidence.file, { "X-Expected-SHA256": evidence.sha256 });
+    if (!response.ok) throw new Error("PDF export failed");
+    const pdf = await response.blob();
+    if (evidence === activeEvidence) download(pdf, "lexchain-evidence.pdf");
+  } catch {
+    if (evidence === activeEvidence) {
+      downloadStatus.dataset.state = "error";
+      downloadStatus.textContent = "The PDF could not be generated. Try again.";
+      downloadStatus.hidden = false;
+    }
+  } finally {
+    if (evidence === activeEvidence) pdfButton.disabled = false;
+  }
 });
 
 verification.addEventListener("submit", async (event) => {

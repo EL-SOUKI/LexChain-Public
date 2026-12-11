@@ -10,11 +10,13 @@ from urllib.parse import urlencode, urlsplit
 
 if __package__:
     from . import mission_00 as providers, signature_analysis as engine
+    from .evidence_pdf import render_pdf
     from .export_evidence import export_evidence
     from .verify_evidence import read_json, verify_evidence
 else:
     import mission_00 as providers
     import signature_analysis as engine
+    from evidence_pdf import render_pdf
     from export_evidence import export_evidence
     from verify_evidence import read_json, verify_evidence
 
@@ -144,7 +146,9 @@ def discover(signature, *, cg, rpc):
         results.append(match)
     if not results:
         raise Unavailable("No pool trade could be corroborated with the available provider data.")
-    reports = [export_evidence(match) for match in results]
+    corroborated = {match["pool"] for match in results}
+    reports = [export_evidence(match, other_pools=corroborated - {match["pool"]})
+               for match in results]
     if len(reports) > 1:
         raise PoolSelectionRequired(reports)
     return reports[0]
@@ -161,9 +165,12 @@ def request_handler(analyze):
         def log_message(self, *_args):
             pass
 
-        def send_data(self, status, data, mime="application/json"):
+        def send_data(self, status, data, mime="application/json", *, attachment=None):
             self.send_response(status)
-            self.send_header("Content-Type", mime + "; charset=utf-8")
+            if attachment:
+                self.send_header("Content-Disposition", f'attachment; filename="{attachment}"')
+            self.send_header("Content-Type", mime if mime == "application/pdf"
+                             else mime + "; charset=utf-8")
             self.send_header("Content-Length", str(len(data)))
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
@@ -185,7 +192,7 @@ def request_handler(analyze):
             self.send_data(200, (WEB / name).read_bytes(), mime)
 
         def do_POST(self):
-            if self.path not in ("/api/analyze", "/api/verify"):
+            if self.path not in ("/api/analyze", "/api/verify", "/api/pdf"):
                 self.message(404, {"message": "Endpoint unavailable."})
                 return
             if (self.headers.get_content_type() != "application/json"
@@ -205,12 +212,19 @@ def request_handler(analyze):
             if self.path == "/api/analyze":
                 self.analyze_request(data)
             else:
+                reference = self.headers.get("X-Expected-SHA256")
                 try:
-                    digest = verify_evidence(data, self.headers.get("X-Expected-SHA256"))
+                    if self.path == "/api/pdf":
+                        pdf = render_pdf(data, reference)
+                    else:
+                        digest = verify_evidence(data, reference)
                 except (ValueError, ArithmeticError, RecursionError):
                     self.message(422, {"message": "Verification failed. Check the canonical JSON and SHA-256."})
                 else:
-                    self.message(200, {"sha256": digest})
+                    if self.path == "/api/pdf":
+                        self.send_data(200, pdf, "application/pdf", attachment="lexchain-evidence.pdf")
+                    else:
+                        self.message(200, {"sha256": digest})
 
         def analyze_request(self, data):
             try:
@@ -226,10 +240,15 @@ def request_handler(analyze):
             try:
                 report = analyze(signature)
             except PoolSelectionRequired as exc:
+                reports = [read_json(report) for report in exc.reports]
                 self.message(409, {
                     "scope": "pool_leg",
                     "message": "Multiple pool legs were corroborated. Select a pool to inspect its movements.",
-                    "pools": [read_json(report) for report in exc.reports],
+                    "pools": reports,
+                    "downloads": {
+                        report["evidencia"]["fatos_on_chain"]["pool"]: data.decode("utf-8")
+                        for report, data in zip(reports, exc.reports)
+                    },
                 })
             except Unavailable as exc:
                 self.message(404, {"message": str(exc)})

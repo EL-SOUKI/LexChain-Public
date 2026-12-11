@@ -145,3 +145,54 @@ class EvidenceTest(unittest.TestCase):
             self.assertEqual(verify.stdout.decode().strip(), json.loads(export.stdout)["sha256"])
             stored.write_bytes(export.stdout.replace(b'"slot":', b'"slot_falso":'))
             self.assertEqual(subprocess.run(command, capture_output=True).returncode, 1)
+
+    def test_v2_rejeita_escopo_adulterado_e_alegacoes_invalidas(self):
+        from export_evidence import export_evidence
+        from verify_evidence import canonical_json, verify_evidence
+
+        other, third = "A" * 32, "B" * 32
+        result = self.engine.analyze()
+        data = export_evidence(result, other_pools=[third, other])
+        self.assertEqual(data, export_evidence(result, other_pools=[other, third]))
+        with self.assertRaisesRegex(ValueError, "SHA-256 divergente"):
+            verify_evidence(data.replace(third.encode(), b"C" * 32))
+
+        for changes in ({"operacao_completa": True}, {"tipo": "transacao"},
+                        {"pool_selecionada": other},
+                        {"outras_pools_corroboradas": [result["pool"]]},
+                        {"outras_pools_corroboradas": [other, other]},
+                        {"outras_pools_corroboradas": [third, other]}):
+            with self.subTest(changes=changes):
+                stored = json.loads(data)
+                evidence = stored["evidencia"]
+                evidence["escopo"].update(changes)
+                stored["sha256"] = hashlib.sha256(canonical_json(evidence)).hexdigest()
+                with self.assertRaises(ValueError):
+                    verify_evidence(canonical_json(stored) + b"\n")
+
+    def test_verificador_offline_aceita_v1_e_v2(self):
+        from export_evidence import export_evidence
+        from verify_evidence import read_json
+
+        result = self.engine.analyze()
+        with TemporaryDirectory() as directory:
+            root = Path(directory)
+            verifier = root / "scripts" / "verify_evidence.py"
+            verifier.parent.mkdir()
+            copyfile(SCRIPTS / verifier.name, verifier)
+            schemas = root / "schemas"
+            schemas.mkdir()
+            for version in (1, 2):
+                name = f"evidence-v{version}.schema.json"
+                copyfile(SCRIPTS.parent / "schemas" / name, schemas / name)
+            file = root / "evidence.json"
+            for version, options in ((1, {}), (2, {"other_pools": []})):
+                with self.subTest(version=version):
+                    data = export_evidence(result, **options)
+                    doc = read_json(data)
+                    self.assertEqual(doc["evidencia"]["versao_schema"], version)
+                    file.write_bytes(data)
+                    command = [sys.executable, "-I", "-B", str(verifier), str(file),
+                               "--sha256", doc["sha256"]]
+                    verified = subprocess.run(command, capture_output=True, check=True, cwd=root)
+                    self.assertEqual(verified.stdout.decode().strip(), doc["sha256"])

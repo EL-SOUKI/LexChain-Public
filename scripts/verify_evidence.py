@@ -1,4 +1,4 @@
-"""Verifica evidências LexChain v1 offline usando somente a biblioteca padrão."""
+"""Verifica evidências LexChain v1 e v2 offline usando somente a biblioteca padrão."""
 
 import argparse
 from datetime import datetime, timezone
@@ -44,11 +44,18 @@ def _decimal(value):
         raise ValueError("decimal fora do intervalo suportado") from None
 
 
-def _validate(value, rule, path):
-    """Aplica o subconjunto de JSON Schema usado pelo schema v1 local."""
+def _validate(value, rule, path, legacy_schema):
+    """Aplica as regras dos schemas locais, com referências apenas ao v1."""
+    if "$ref" in rule:
+        name, pointer = rule["$ref"].split("#/", 1)
+        if name != SCHEMA_PATH.name:
+            raise ValueError("referência de schema local inválida")
+        rule = legacy_schema
+        for key in pointer.split("/"):
+            rule = rule[key]
     if "enum" in rule:
         if not any(type(value) is type(item) and value == item for item in rule["enum"]):
-            raise ValueError(f"{path}: valor fora do schema v1")
+            raise ValueError(f"{path}: valor fora do schema")
         return
 
     expected = rule["type"]
@@ -65,7 +72,7 @@ def _validate(value, rule, path):
         if value.keys() - properties.keys():
             raise ValueError(f"{path}: campo desconhecido")
         for key, child in properties.items():
-            _validate(value[key], child, f"{path}.{key}")
+            _validate(value[key], child, f"{path}.{key}", legacy_schema)
     elif isinstance(value, list):
         if not rule["minItems"] <= len(value) <= rule.get("maxItems", len(value)):
             raise ValueError(f"{path}: tamanho inválido")
@@ -74,7 +81,7 @@ def _validate(value, rule, path):
         else:
             children = (rule["items"] for _ in value)
         for index, (item, child) in enumerate(zip(value, children)):
-            _validate(item, child, f"{path}[{index}]")
+            _validate(item, child, f"{path}[{index}]", legacy_schema)
     elif isinstance(value, int):
         if not rule["minimum"] <= value <= rule.get("maximum", value):
             raise ValueError(f"{path}: inteiro fora do intervalo")
@@ -83,10 +90,21 @@ def _validate(value, rule, path):
 
 
 def _validate_evidence(document):
-    schema = read_json(SCHEMA_PATH.read_bytes())
-    _validate(document, schema, "documento")
-    evidence = document["evidencia"]
+    evidence = document.get("evidencia") if isinstance(document, dict) else None
+    version = evidence.get("versao_schema") if isinstance(evidence, dict) else None
+    if type(version) is not int or version not in (1, 2):
+        raise ValueError("versão de schema ausente ou incompatível")
+    legacy_schema = read_json(SCHEMA_PATH.read_bytes())
+    schema = (legacy_schema if version == 1
+              else read_json(SCHEMA_PATH.with_name("evidence-v2.schema.json").read_bytes()))
+    _validate(document, schema, "documento", legacy_schema)
     facts = evidence["fatos_on_chain"]
+    if version == 2:
+        scope = evidence["escopo"]
+        other_pools = scope["outras_pools_corroboradas"]
+        if (scope["pool_selecionada"] != facts["pool"] or facts["pool"] in other_pools
+                or other_pools != sorted(set(other_pools))):
+            raise ValueError("escopo incompatível com a pool selecionada ou a lista corroborada")
     limits = evidence["limitacoes"]
     sources = evidence["proveniencia"]
     quote = sources["cotacao"]
@@ -147,7 +165,7 @@ def verify_evidence(data, expected_sha256=None):
     document = read_json(data)
     _validate_evidence(document)
     if data != canonical_json(document) + b"\n":
-        raise ValueError("serialização fora do formato canônico v1")
+        raise ValueError("serialização fora do formato canônico")
     digest = hashlib.sha256(canonical_json(document["evidencia"])).hexdigest()
     if not hmac.compare_digest(digest, document["sha256"]):
         raise ValueError("SHA-256 divergente")

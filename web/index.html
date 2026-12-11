@@ -36,9 +36,13 @@
       <section id="result" hidden aria-labelledby="report-title">
         <div class="section-header">
           <h2 id="report-title">Pool evidence report</h2>
-          <button id="download" type="button" class="secondary">Download JSON ↓</button>
+          <div class="download-actions">
+            <button id="download" type="button" class="secondary">Download JSON ↓</button>
+            <button id="download-pdf" type="button" class="secondary">Download PDF ↓</button>
+          </div>
         </div>
-        <p id="partial-notice" hidden>This report covers the selected pool leg only. The transaction contains multiple corroborated pool legs. JSON export is unavailable for this view.</p>
+        <p id="download-status" class="status" role="status" hidden></p>
+        <p id="partial-notice">This report covers the selected pool leg only. Other legs may exist beyond the corroborated pools.</p>
         <section class="facts"><h3>Corroborated on-chain facts</h3><dl id="facts"></dl>
           <div class="table-wrap"><table>
             <caption>SPL token movements</caption>
@@ -69,6 +73,6 @@
       </section>
     </div>
   </main>
-  <footer class="shell">LexChain <span>·</span> Evidence schema v1</footer>
+  <footer class="shell">LexChain <span>·</span> Evidence schemas v1 and v2</footer>
 </body>
 </html>
