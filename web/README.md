@@ -47,9 +47,10 @@ JSON. Confirmar a autenticidade da transação exige validação independente.
 ## Requisitos para publicação
 
 - Execute em Linux com Python 3.10 ou superior, sob uma conta de serviço sem
-  privilégios. Mantenha a aplicação em `127.0.0.1` atrás de um proxy reverso
-  com TLS e HSTS. Exponha somente o proxy. Sirva os arquivos pela lista de
-  rotas da aplicação e valide o hostname público na borda.
+  privilégios. Exponha o serviço pelo proxy reverso com TLS e HSTS. Use
+  `127.0.0.1` quando o proxy compartilhar a rede local da aplicação. No
+  Render, o proxy alcança a aplicação em `0.0.0.0:$PORT`. Sirva os arquivos
+  pela lista de rotas da aplicação e valide o hostname público na borda.
 - Use um gerenciador de segredos para injetar `SOLANA_RPC_URL` e
   `COINGECKO_PRO_API_KEY` no processo. Se usar `.env.local`, mantenha um arquivo
   regular de modo `0600`, com até 16 KiB, fora do pacote público. Revise a
@@ -70,8 +71,9 @@ JSON. Confirmar a autenticidade da transação exige validação independente.
   análise. A resolução DNS e a leitura dos cabeçalhos pelo cliente HTTP podem
   ultrapassar esse orçamento. Use o prazo da borda para limitar a espera do
   usuário e supervisão do processo para recuperar conexões presas.
-- Ajuste `--coingecko-rpm` ao plano e à margem disponível. O padrão é 120
-  chamadas por minuto por processo. A cota inclui buscas sem cobertura. O
+- Ajuste `COINGECKO_RPM` ao plano e à margem disponível. A opção
+  `--coingecko-rpm` tem precedência. O padrão local é 120 chamadas por
+  minuto por processo. A cota inclui buscas sem cobertura. O
   servidor reutiliza metadados de mint dentro da análise e, ao receber HTTP
   429, pausa novas chamadas pelo `Retry-After` ou por 60 segundos quando o
   cabeçalho for inválido ou ausente. Cada réplica tem cotas independentes.
@@ -85,3 +87,41 @@ JSON. Confirmar a autenticidade da transação exige validação independente.
   Em homologação, valide com credenciais segregadas o exemplo SAMO/USDC,
   a seleção de pool, os downloads JSON/PDF e o comportamento dos limites na
   borda. A suíte local usa fixtures e a cotação depende da cobertura atual.
+
+## Render
+
+O [Blueprint](../render.yaml) usa a raiz do repositório, uma instância
+`0.5c-512mb` (plano pago) e deploy automático por commit desativado. O
+backend usa apenas a biblioteca padrão, portanto o build roda a suíte local.
+
+| Configuração | Valor |
+| --- | --- |
+| Build | `python -B -m unittest discover -s scripts` |
+| Start | `python -B -m scripts.web_mvp --host 0.0.0.0` |
+| Health check | `GET /healthz` retorna 200 sem consultar provedores |
+| `PORT`, `RENDER` | Preenchidas pelo Render |
+| `PYTHON_VERSION` | `3.14.10` |
+| `COINGECKO_RPM` | `60` como limite inicial por processo para homologação |
+| `COINGECKO_PRO_API_KEY` | Chave Pro inserida em Environment |
+| `SOLANA_RPC_URL` | URL HTTPS do RPC Solana mainnet inserida em Environment |
+
+O Render redireciona HTTP público para HTTPS e termina TLS na borda. O
+backend recebe HTTP interno, envia HSTS no Render e usa URLs relativas.
+No Render, as credenciais vêm do ambiente e a inicialização rejeita
+configuração ausente ou URL RPC inválida antes de abrir a porta. O health
+check mede a resposta do processo e compartilha seus slots HTTP.
+[TLS e redirecionamento](https://render.com/docs/tls) · [Health checks](https://render.com/docs/health-checks)
+
+Dimensione a cota por minuto com margem para outros consumidores e para a
+sobreposição de processos durante deploys. Reinícios zeram as janelas em
+memória. Uma análise pode consultar até 24 pools candidatas antes das
+consultas de mint, trades e candles. O limite de 60 RPM pode interromper
+análises maiores ou concorrentes. Confirme os créditos mensais em separado,
+pois todos os status consomem o limite por minuto e HTTP 200 consome
+crédito mensal. [Créditos CoinGecko](https://support.coingecko.com/articles/1864417806-how-does-Coingecko-api-count-the-api-usage-credit)
+
+Antes de abrir ao público, valide em homologação o redirecionamento
+HTTPS, o health check, o acesso aos provedores e os limites na borda
+descritos acima. Se houver proxy adicional, restrinja o acesso direto à
+origem. O servidor HTTP da biblioteca padrão requer essas proteções para
+este uso. [Documentação do Python](https://docs.python.org/3.14/library/http.server.html)

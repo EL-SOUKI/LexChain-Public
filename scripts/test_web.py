@@ -1,7 +1,9 @@
 """Integração HTTP offline com fixtures sintéticas fora dos casos da sonda."""
 
+from contextlib import redirect_stderr, redirect_stdout
 from http.client import HTTPResponse
-from io import BytesIO
+from io import BytesIO, StringIO
+import os
 from types import SimpleNamespace
 from unittest.mock import patch
 import json
@@ -11,7 +13,7 @@ from mission_00 import MAINNET, ProbeError, ProviderHTTPError, ProviderTimeout
 from test_mission_00 import MINT as OTHER, SIGNATURE, TIMESTAMP, USDC, balance, trade, transaction
 from test_pool_correlation import PDA, USER_IN, USER_OUT, transfer
 from verify_evidence import verify_evidence
-from web_mvp import MAX_EVIDENCE, RequestBudget, discover, live_analysis, request_handler
+from web_mvp import MAX_EVIDENCE, RequestBudget, discover, live_analysis, main, request_handler
 
 POOL, MINT, SECOND = "4" * 32, "5" * 32, "9" * 32
 
@@ -99,6 +101,45 @@ class WebTest(unittest.TestCase):
     def analyze(self, signature=SIGNATURE):
         return self.call("POST", "/api/analyze", json.dumps({"signature": signature}),
                          {"Content-Type": "application/json"})
+
+    def test_render_health_check_uses_no_provider_or_proxy_headers(self):
+        with patch.dict(os.environ, {"RENDER": "true"}, clear=True):
+            self.handler = request_handler(self.fixture.analyze)
+        status, data = self.call("GET", "/healthz", headers={"X-Forwarded-Proto": "http"})
+        self.assertEqual(status, 200)
+        self.assertEqual(json.loads(data), {"status": "ok"})
+        self.assertEqual(self.response_headers["Cache-Control"], "no-store")
+        self.assertEqual(self.response_headers["Strict-Transport-Security"], "max-age=31536000")
+        self.assertEqual(self.fixture.calls, [])
+
+    def test_render_start_uses_port_rpm_and_only_environment_credentials(self):
+        with (patch.dict(os.environ, {"RENDER": "true", "PORT": "11000", "COINGECKO_RPM": "60",
+                                     "COINGECKO_PRO_API_KEY": "test-key",
+                                     "SOLANA_RPC_URL": "https://rpc.invalid/"}, clear=True),
+              patch("sys.argv", ["web_mvp", "--host", "0.0.0.0"]),
+              patch("web_mvp.providers.config") as local_config,
+              patch("web_mvp.build_server") as server,
+              redirect_stdout(StringIO())):
+            main()
+        server.assert_called_once_with("0.0.0.0", 11000, coingecko_rpm=60)
+        local_config.assert_not_called()
+
+    def test_render_start_rejects_invalid_environment_without_logging_values(self):
+        valid = {"RENDER": "true", "PORT": "11000", "COINGECKO_RPM": "60",
+                 "COINGECKO_PRO_API_KEY": "test-key", "SOLANA_RPC_URL": "https://rpc.invalid/"}
+        for overrides in ({"PORT": "private-value"}, {"COINGECKO_RPM": "private-value"},
+                          {"COINGECKO_PRO_API_KEY": ""}, {"SOLANA_RPC_URL": "https://[private-value"}):
+            with (self.subTest(overrides=overrides),
+                  patch.dict(os.environ, valid | overrides, clear=True),
+                  patch("sys.argv", ["web_mvp"]),
+                  patch("web_mvp.build_server") as server,
+                  redirect_stderr(StringIO()) as stderr):
+                with self.assertRaises(SystemExit) as failure:
+                    main()
+                self.assertEqual(failure.exception.code, 2)
+                self.assertNotIn("private-value", stderr.getvalue())
+                self.assertNotIn("test-key", stderr.getvalue())
+                server.assert_not_called()
 
     def test_http_discovery_export_and_verification(self):
         self.assertEqual(self.call("GET", "/")[0], 200)
@@ -322,7 +363,8 @@ class WebTest(unittest.TestCase):
 
         self.handler = request_handler(analyze)
         settings = {"COINGECKO_PRO_API_KEY": "test-key", "SOLANA_RPC_URL": "https://rpc.invalid/"}
-        with (patch("web_mvp.monotonic", return_value=10) as clock,
+        with (patch.dict(os.environ, {"RENDER": "false"}),
+              patch("web_mvp.monotonic", return_value=10) as clock,
               patch("web_mvp.providers.config", return_value=settings),
               patch("web_mvp.providers.rpc_call", side_effect=[MAINNET, self.fixture.tx] * 3) as rpc,
               patch("web_mvp.providers.request", side_effect=ProviderHTTPError(429, 17)) as cg):

@@ -1,10 +1,11 @@
-"""Servidor local do MVP LexChain, somente com a biblioteca padrão."""
+"""Servidor HTTP do LexChain, somente com a biblioteca padrão."""
 
 import argparse
 from collections import deque
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from math import ceil
+import os
 from pathlib import Path
 import re
 from threading import BoundedSemaphore, Lock
@@ -94,19 +95,28 @@ class ProviderBusy(ProviderError):
         self.retry_after = retry_after
 
 
-def live_analysis(signature, *, coingecko_budget):
-    deadline = monotonic() + ANALYSIS_TIMEOUT
-    settings = providers.config()
+def provider_settings():
+    settings = os.environ if os.environ.get("RENDER") == "true" else providers.config()
     key = next((settings[name] for name in ("COINGECKO_PRO_API_KEY", "COINGECKO_API_KEY",
                                            "CG_PRO_API_KEY") if settings.get(name)), None)
     url = settings.get("SOLANA_RPC_URL", "")
-    endpoint = urlsplit(url)
-    if (not key or settings.get("COINGECKO_BASE_URL", providers.CG).rstrip("/") != providers.CG
-            or endpoint.scheme != "https" or not endpoint.hostname or endpoint.fragment
-            or endpoint.username is not None or endpoint.password is not None
-            or endpoint.port == 0 or "\\" in url
-            or any(ord(char) <= 32 or ord(char) == 127 for char in url)):
+    try:
+        endpoint = urlsplit(url)
+        valid_rpc = (endpoint.scheme == "https" and endpoint.hostname and not endpoint.fragment
+                     and endpoint.username is None and endpoint.password is None
+                     and endpoint.port != 0 and "\\" not in url
+                     and not any(ord(char) <= 32 or ord(char) == 127 for char in url))
+    except ValueError:
+        valid_rpc = False
+    if (not key or not key.strip() or not valid_rpc
+            or settings.get("COINGECKO_BASE_URL", providers.CG).rstrip("/") != providers.CG):
         raise ProviderError("Invalid provider configuration")
+    return key, url
+
+
+def live_analysis(signature, *, coingecko_budget):
+    deadline = monotonic() + ANALYSIS_TIMEOUT
+    key, url = provider_settings()
 
     def cg(path, **params):
         if monotonic() >= deadline:
@@ -251,6 +261,7 @@ def request_handler(analyze):
     analysis_slots = BoundedSemaphore(2)
     analysis_budget = RequestBudget(12)
     file_budget = RequestBudget(60)
+    behind_render = os.environ.get("RENDER") == "true"
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "LexChain"
@@ -279,6 +290,8 @@ def request_handler(analyze):
             self.send_header("Cache-Control", "no-store")
             self.send_header("X-Content-Type-Options", "nosniff")
             self.send_header("Referrer-Policy", "no-referrer")
+            if behind_render:
+                self.send_header("Strict-Transport-Security", "max-age=31536000")
             self.send_header("Content-Security-Policy",
                              "default-src 'none'; style-src 'self'; script-src 'self'; "
                              "connect-src 'self'; form-action 'none'; frame-ancestors 'none'; base-uri 'none'")
@@ -306,6 +319,9 @@ def request_handler(analyze):
             return bytes(body)
 
         def do_GET(self):
+            if self.path == "/healthz":
+                self.message(200, {"status": "ok"})
+                return
             asset = ASSETS.get(self.path)
             if asset is None:
                 self.message(404, {"message": "Page unavailable."})
@@ -454,16 +470,38 @@ def build_server(host, port, analyze=None, *, coingecko_rpm=120):
     return WebServer((host, port), request_handler(analyze))
 
 
-if __name__ == "__main__":
+def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--port", type=int, default=8000)
-    parser.add_argument("--coingecko-rpm", type=int, default=120)
+    parser.add_argument("--host", default="127.0.0.1")
+    parser.add_argument("--port", type=int)
+    parser.add_argument("--coingecko-rpm", type=int)
     args = parser.parse_args()
-    if args.coingecko_rpm < 1:
-        parser.error("--coingecko-rpm precisa ser positivo")
-    with build_server("127.0.0.1", args.port, coingecko_rpm=args.coingecko_rpm) as server:
-        print(f"LexChain · http://127.0.0.1:{server.server_port}", flush=True)
+    try:
+        port = args.port if args.port is not None else int(os.environ.get("PORT", "8000"))
+    except ValueError:
+        parser.error("PORT precisa ser um inteiro")
+    try:
+        rpm = (args.coingecko_rpm if args.coingecko_rpm is not None
+               else int(os.environ.get("COINGECKO_RPM", "120")))
+    except ValueError:
+        parser.error("COINGECKO_RPM precisa ser um inteiro")
+    behind_render = os.environ.get("RENDER") == "true"
+    if not 0 <= port <= 65535 or (behind_render and port == 0):
+        parser.error("porta fora do intervalo permitido")
+    if rpm < 1:
+        parser.error("COINGECKO_RPM precisa ser positivo")
+    if behind_render:
+        try:
+            provider_settings()
+        except ProviderError:
+            parser.error("revise COINGECKO_PRO_API_KEY e SOLANA_RPC_URL (HTTPS)")
+    with build_server(args.host, port, coingecko_rpm=rpm) as server:
+        print(f"LexChain · http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()
         except KeyboardInterrupt:
             pass
+
+
+if __name__ == "__main__":
+    main()
