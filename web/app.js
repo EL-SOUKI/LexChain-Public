@@ -2,6 +2,8 @@
 
 const byId = (id) => document.getElementById(id);
 const analysis = byId("analysis");
+const analyzeButton = analysis.querySelector('button[type="submit"]');
+const exampleButton = byId("try-example");
 const verification = byId("verification");
 const result = byId("result");
 const poolChoice = byId("pool-choice");
@@ -34,8 +36,39 @@ function fields(id, entries) {
   }
 }
 
+const tokenNames = new Map([
+  ["EPjFWdd5AufqSSqeM2qN1xzybapC8G4wEGGkZwyTDt1v", "USDC"],
+  ["7xKXtg2CW87d97TXJSDpbD5jBkheTqA83TZRuJosgAsU", "SAMO"],
+  ["So11111111111111111111111111111111111111112", "Wrapped SOL"],
+]);
+
+function shortAddress(address) {
+  return address.slice(0, 6) + "…" + address.slice(-6);
+}
+
+function tokenLabel(mint) {
+  return tokenNames.get(mint) ?? "SPL " + shortAddress(mint);
+}
+
+function exactDecimal(value) {
+  // Group the integer part as text. Keep the original fraction and exponent.
+  return value?.replace(/^-?\d+/, (digits) => digits.replace(/\B(?=(\d{3})+(?!\d))/g, ","));
+}
+
+function usd(value) {
+  return value == null ? null : "USD " + exactDecimal(value);
+}
+
 function utc(seconds) {
-  return seconds == null ? null : new Date(seconds * 1000).toISOString();
+  if (seconds == null) return null;
+  const date = new Date(Number(seconds) * 1000);
+  return Number.isFinite(date.getTime()) ? date.toISOString().replace("T", " ").replace(".000Z", "Z")
+    : seconds + " (Unix seconds)";
+}
+
+function parseReport(text) {
+  return JSON.parse(text, (_key, value, context) =>
+    typeof value === "number" && !Number.isSafeInteger(value) ? context?.source ?? value : value);
 }
 
 function render({ evidencia: evidence, sha256 }, file) {
@@ -45,6 +78,8 @@ function render({ evidencia: evidence, sha256 }, file) {
   const coverage = limits.cobertura_horaria;
   const otherPools = evidence.escopo?.outras_pools_corroboradas;
   activeEvidence = file ? { file, sha256 } : undefined;
+  byId("pair").textContent = tokenLabel(facts.mint) + " / " + tokenLabel(facts.mint_contraparte);
+  byId("pair").title = facts.mint + " / " + facts.mint_contraparte;
   pdfButton.hidden = !file;
   pdfButton.disabled = false;
   downloadStatus.hidden = true;
@@ -58,20 +93,37 @@ function render({ evidencia: evidence, sha256 }, file) {
   amounts.replaceChildren();
   for (const token of facts.quantidades) {
     const row = add(amounts, "tr", "");
-    for (const cell of [token.mint, token.quantidade, token.delta_bruto,
-      token.indices_correspondentes.join(", ")]) add(row, "td", cell);
+    row.setAttribute("role", "row");
+    const identity = add(row, "td", "");
+    identity.setAttribute("role", "cell");
+    const role = token.mint === facts.mint ? "Priced token" : "Counterparty";
+    add(identity, "strong", tokenNames.get(token.mint) ?? "SPL token");
+    add(identity, "span", role).className = "token-role";
+    add(identity, "code", token.mint);
+    for (const [label, value] of [
+      ["Quantity", exactDecimal(token.quantidade)],
+      ["Raw delta", exactDecimal(token.delta_bruto)],
+      ["Account indices", token.indices_correspondentes.join(", ")],
+    ]) {
+      const cell = add(row, "td", "");
+      cell.setAttribute("role", "cell");
+      const mobileLabel = add(cell, "span", label);
+      mobileLabel.className = "mobile-label";
+      mobileLabel.setAttribute("aria-hidden", "true");
+      add(cell, "code", value);
+    }
   }
   fields("estimate", [
-    ["Estimated pool-leg value (USD)", quote.estimativa_usd],
-    ["Historical close per token (USD)", quote.preco_historico_usd],
+    ["Estimated pool-leg value", usd(quote.estimativa_usd)],
+    ["Historical close per token", usd(quote.preco_historico_usd)],
     ["Candle closed (UTC)", utc(quote.candle_fim)],
     ["Age at event (seconds)", quote.defasagem_s],
   ]);
   fields("coverage", [
-    ["Lookback", "24 hours"], ["Interval", "1 hour"], ["Candles returned", coverage?.n],
+    ["Intervals without an eligible candle", coverage ? coverage.intervalos_sem_candle_elegivel + " of 24" : null],
+    ["Lookback / interval", "24 hours / 1 hour"], ["Candles returned", coverage?.n],
     ["First candle start (UTC)", utc(coverage?.primeiro_inicio)],
     ["Last candle start (UTC)", utc(coverage?.ultimo_inicio)],
-    ["Intervals without an eligible candle", coverage?.intervalos_sem_candle_elegivel],
   ]);
   const descriptions = {
     estimada: "The estimate uses the last eligible traded candle closed before the event. It represents a historical valuation rather than the execution price.",
@@ -91,9 +143,10 @@ function render({ evidencia: evidence, sha256 }, file) {
   result.hidden = false;
 }
 
-async function post(path, body, headers = {}) {
+async function post(path, body, headers = {}, timeout = 10000) {
   return fetch(path, {
     method: "POST", headers: { "Content-Type": "application/json", ...headers }, body,
+    signal: AbortSignal.timeout(timeout),
   });
 }
 
@@ -104,8 +157,14 @@ poolSelect.addEventListener("change", () => {
   else result.hidden = true;
 });
 
+exampleButton.addEventListener("click", () => {
+  byId("signature").value = exampleButton.dataset.signature;
+  analysis.requestSubmit();
+});
+
 analysis.addEventListener("submit", async (event) => {
   event.preventDefault();
+  if (analyzeButton.disabled) return;
   result.hidden = true;
   activeEvidence = undefined;
   poolChoices.clear();
@@ -115,13 +174,13 @@ analysis.addEventListener("submit", async (event) => {
     status(analysis, "Enter a valid base58 Solana transaction signature.", "error");
     return;
   }
-  const button = analysis.querySelector("button");
-  button.disabled = true;
+  analyzeButton.disabled = true;
+  exampleButton.disabled = true;
   status(analysis, "Looking up the finalized transaction and indexed pool trades…");
   try {
-    const response = await post("/api/analyze", JSON.stringify({ signature }));
+    const response = await post("/api/analyze", JSON.stringify({ signature }), {}, 35000);
     if (!response.ok) {
-      const data = await response.json();
+      const data = parseReport(await response.text());
       if (response.status === 409 && data.scope === "pool_leg") {
         poolSelect.replaceChildren();
         add(poolSelect, "option", "Select a pool").value = "";
@@ -130,7 +189,9 @@ analysis.addEventListener("submit", async (event) => {
           const canonical = data.downloads?.[pool];
           const file = canonical && new Blob([canonical], { type: "application/json" });
           poolChoices.set(pool, { report, file });
-          add(poolSelect, "option", pool).value = pool;
+          const { mint, mint_contraparte } = report.evidencia.fatos_on_chain;
+          add(poolSelect, "option", shortAddress(pool) + " · " +
+            tokenLabel(mint) + " / " + tokenLabel(mint_contraparte)).value = pool;
         }
         poolChoice.hidden = false;
         status(analysis, data.message);
@@ -141,13 +202,16 @@ analysis.addEventListener("submit", async (event) => {
       return;
     }
     const file = await response.blob();
-    const report = JSON.parse(await file.text());
+    const report = parseReport(await file.text());
     render(report, file);
     status(analysis, "Evidence report ready.");
-  } catch {
-    status(analysis, "Analysis could not be completed. Try again.", "error");
+  } catch (error) {
+    const message = error.name === "TimeoutError" ? "Analysis timed out. Try again."
+      : "Analysis could not be completed. Try again.";
+    status(analysis, message, "error");
   } finally {
-    button.disabled = false;
+    analyzeButton.disabled = false;
+    exampleButton.disabled = false;
   }
 });
 

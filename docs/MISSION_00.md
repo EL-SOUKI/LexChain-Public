@@ -64,3 +64,11 @@ A correlação passou a validar os índices SPL e exigir propriedade pela pool o
 transferências CPI exatas na mesma invocação. A suíte local executou 34 testes
 com fixtures, incluindo os 27 existentes. As regressões distinguem deltas
 emprestados de pernas com contas SPL distintas. Sem novas consultas externas.
+
+### Verificação local do transporte para publicação
+
+A suíte `python3 -B -m unittest discover -s scripts` executou 56 testes com
+sucesso, incluindo os 42 existentes. Os novos casos cobrem credenciais e
+permissões do arquivo local, limites de corpo e de resposta, cotas, reação
+ao HTTP 429, timeouts e preservação dos fatos quando a cotação falha. A
+execução usou fixtures e não consultou os provedores.

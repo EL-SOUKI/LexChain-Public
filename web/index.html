@@ -9,58 +9,72 @@
 </head>
 <body>
   <header class="top"><div class="shell top-inner">
-    <a class="brand" href="/">Lex<span>Chain</span></a>
+    <a class="brand" href="/"><span class="brand-mark" aria-hidden="true">LC</span><span class="wordmark">Lex<b>Chain</b></span></a>
     <a class="nav" href="#verify">Verify evidence <span aria-hidden="true">↗</span></a>
   </div></header>
   <main>
     <section class="hero">
-      <div class="shell">
-        <p class="network"><span></span> Solana mainnet</p>
-        <h1>Solana swap<br>evidence</h1>
-        <p class="intro">Trace a finalized swap from its transaction signature. Review corroborated token movements, historical pricing and coverage.</p>
-        <form id="analysis">
-          <label for="signature">Transaction signature</label>
-          <div class="input-row">
-            <input id="signature" name="signature" placeholder="Paste a Solana transaction signature" spellcheck="false" autocomplete="off" required>
+      <div class="shell hero-inner">
+        <div class="hero-copy">
+          <p class="network"><span></span> Solana mainnet</p>
+          <h1>Trace a swap.<br><em>Keep the evidence.</em></h1>
+          <p class="intro">Turn a finalized Solana signature into a pool-level evidence report with token movements, historical USD estimates and verifiable downloads.</p>
+        </div>
+        <div class="analysis-panel">
+          <h2>Analyze a transaction</h2>
+          <form id="analysis">
+            <label for="signature">Transaction signature</label>
+            <input id="signature" name="signature" placeholder="Paste a base58 signature" maxlength="88" spellcheck="false" autocomplete="off" required>
             <button type="submit">Analyze swap <span aria-hidden="true">→</span></button>
+            <button id="try-example" type="button" class="example" data-signature="3Xz7LnmnWBAJsmdBxgFwfvAc7i77z59xfXurHRXrdACTpPhG1d4QZhn4Y6gQu84CrcDFSxSyNyvHgJK6fizRPjUt">Try an example <span>SAMO / USDC</span></button>
+          </form>
+          <p id="analysis-status" class="status" role="status"></p>
+          <div id="pool-choice" hidden>
+            <label for="pool">Choose a corroborated pool</label>
+            <select id="pool"></select>
           </div>
-        </form>
-        <p id="analysis-status" class="status" role="status"></p>
-        <div id="pool-choice" hidden>
-          <label for="pool">Corroborated pool</label>
-          <select id="pool"></select>
         </div>
       </div>
     </section>
     <div class="shell workspace">
       <section id="result" hidden aria-labelledby="report-title">
         <div class="section-header">
-          <h2 id="report-title">Pool evidence report</h2>
+          <div>
+            <h2 id="report-title">Pool evidence report</h2>
+            <p id="pair" class="pair"></p>
+          </div>
           <div class="download-actions">
             <button id="download" type="button" class="secondary">Download JSON ↓</button>
             <button id="download-pdf" type="button" class="secondary">Download PDF ↓</button>
           </div>
         </div>
         <p id="download-status" class="status" role="status" hidden></p>
-        <p id="partial-notice">This report covers the selected pool leg only. Other legs may exist beyond the corroborated pools.</p>
-        <section class="facts"><h3>Corroborated on-chain facts</h3><dl id="facts"></dl>
-          <div class="table-wrap"><table>
-            <caption>SPL token movements</caption>
-            <thead><tr><th scope="col">Mint</th><th scope="col">Amount</th><th scope="col">Raw delta</th><th scope="col">Account indices</th></tr></thead>
-            <tbody id="amounts"></tbody>
-          </table></div>
-        </section>
+        <p id="partial-notice"><strong>Selected pool leg only.</strong> Other legs may exist beyond the corroborated pools.</p>
         <div class="report-grid">
-          <section><h3>Historical estimate</h3><dl id="estimate"></dl></section>
-          <section><h3>Hourly coverage</h3><dl id="coverage"></dl></section>
-          <section><h3>Limitations</h3><ul id="limitations"></ul></section>
+          <section class="estimate-card">
+            <h3>Historical estimate</h3>
+            <dl id="estimate"></dl>
+          </section>
+          <section class="coverage-card">
+            <h3>Hourly coverage</h3>
+            <dl id="coverage"></dl>
+          </section>
         </div>
+        <section class="limitations-card"><h3>Limitations</h3><ul id="limitations"></ul></section>
+        <section class="movements">
+          <h3>Corroborated SPL token movements</h3>
+          <table role="table" aria-label="Corroborated SPL token movements">
+            <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Token and mint</th><th role="columnheader" scope="col">Quantity</th><th role="columnheader" scope="col">Raw delta</th><th role="columnheader" scope="col">Account indices</th></tr></thead>
+            <tbody id="amounts" role="rowgroup"></tbody>
+          </table>
+        </section>
+        <section class="facts"><h3>Pool and transaction details</h3><dl id="facts"></dl></section>
         <dl id="digest" class="digest"></dl>
       </section>
       <section id="verify" aria-labelledby="verify-title">
         <div>
           <h2 id="verify-title">Verify evidence</h2>
-          <p>Check a LexChain JSON file against its embedded SHA-256 and schema. Use a trusted reference digest to detect replacement of both the evidence and its embedded digest.</p>
+          <p>Check the JSON schema and SHA-256. A trusted reference digest can detect replacement of both the evidence and its embedded digest. Confirm transaction authenticity independently.</p>
         </div>
         <form id="verification">
           <label for="file">Evidence JSON file</label>
@@ -73,6 +87,6 @@
       </section>
     </div>
   </main>
-  <footer class="shell">LexChain <span>·</span> Evidence schemas v1 and v2</footer>
+  <footer class="shell">LexChain <span>·</span> Evidence schemas v1 and v2 <span>·</span> Market data by <a href="https://www.coingecko.com/en/api">CoinGecko</a></footer>
 </body>
 </html>

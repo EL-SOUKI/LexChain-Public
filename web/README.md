@@ -43,3 +43,45 @@ com fixtures sintéticas, sem credenciais ou consultas externas.
 O servidor local valida os bytes canônicos do mesmo JSON e confere o digest
 exibido antes de gerar o PDF. O PDF registra o SHA-256 do objeto de evidência
 JSON. Confirmar a autenticidade da transação exige validação independente.
+
+## Requisitos para publicação
+
+- Execute em Linux com Python 3.10 ou superior, sob uma conta de serviço sem
+  privilégios. Mantenha a aplicação em `127.0.0.1` atrás de um proxy reverso
+  com TLS e HSTS. Exponha somente o proxy. Sirva os arquivos pela lista de
+  rotas da aplicação e valide o hostname público na borda.
+- Use um gerenciador de segredos para injetar `SOLANA_RPC_URL` e
+  `COINGECKO_PRO_API_KEY` no processo. Se usar `.env.local`, mantenha um arquivo
+  regular de modo `0600`, com até 16 KiB, fora do pacote público. Revise a
+  árvore, o histórico Git e os artefatos antes de publicar. Restrinja a saída
+  HTTPS ao RPC autorizado da mainnet e a `pro-api.coingecko.com`. O cliente
+  usa conexão direta e rejeita redirecionamentos.
+- Na borda, imponha limites por cliente e globais, de conexões, cabeçalhos e
+  corpo. Use 512 bytes para `/api/analyze` e 64 KiB para `/api/verify` e
+  `/api/pdf`. Valide o enquadramento HTTP, armazene temporariamente o corpo antes
+  do encaminhamento e envie um único `Content-Length`. Aplique prazos de
+  leitura de cabeçalhos e corpo, e limite a resposta de análise na borda a
+  35 segundos.
+- Por processo, a aplicação aceita até 16 conexões atendidas em paralelo, duas
+  análises simultâneas, 12 requisições de análise por minuto e 60 de verificação
+  e PDF somadas por minuto. A leitura do corpo tem prazo de 5 segundos.
+  Cada resposta de provedor tem limite de 2 MiB. As chamadas usam timeout de
+  socket de até 5 segundos e compartilham o orçamento de 25 segundos da
+  análise. A resolução DNS e a leitura dos cabeçalhos pelo cliente HTTP podem
+  ultrapassar esse orçamento. Use o prazo da borda para limitar a espera do
+  usuário e supervisão do processo para recuperar conexões presas.
+- Ajuste `--coingecko-rpm` ao plano e à margem disponível. O padrão é 120
+  chamadas por minuto por processo. A cota inclui buscas sem cobertura. O
+  servidor reutiliza metadados de mint dentro da análise e, ao receber HTTP
+  429, pausa novas chamadas pelo `Retry-After` ou por 60 segundos quando o
+  cabeçalho for inválido ou ausente. Cada réplica tem cotas independentes.
+  Some os limites de todas as réplicas e de consumidores da mesma chave.
+- Monitore latência, saturação e respostas 429, 502, 503 e 504 pela borda.
+  Restrinja logs a rota normalizada, status e métricas. Exclua credenciais,
+  URL do RPC, corpos e respostas brutas. A verificação e o PDF processam
+  os arquivos em memória sem encaminhá-los aos provedores.
+- Antes de abrir o acesso, confira se o plano CoinGecko autoriza a exibição
+  pública, cobre os endpoints históricos usados e mantém a atribuição visível.
+  Em homologação, valide com credenciais segregadas o exemplo SAMO/USDC,
+  a seleção de pool, os downloads JSON/PDF e o comportamento dos limites na
+  borda. A suíte local usa fixtures e a cotação depende da cobertura atual.

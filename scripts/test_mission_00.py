@@ -2,8 +2,14 @@
 
 from datetime import datetime, timezone
 from decimal import Decimal
+from io import BytesIO
+from pathlib import Path
+from tempfile import TemporaryDirectory
+from unittest.mock import patch
+from urllib.error import HTTPError
 import unittest
 
+import mission_00
 from mission_00 import CASES, HOUR, USDC, ProbeError, correlate, inspect_case, preceding_candle
 
 MINT, POOL = CASES["long-tail"]
@@ -92,6 +98,66 @@ class MissionTest(unittest.TestCase):
         self.assertEqual(report["assinatura_correlacionada"], SIGNATURE)
         self.assertEqual(report["tentativas"][0]["estimativa_usd"], Decimal("0.000002"))
         self.assertEqual(report["tentativas"][0]["defasagem_s"], 30)
+
+
+class ProviderTransportTest(unittest.TestCase):
+    def test_private_env_requires_regular_0600_file(self):
+        with TemporaryDirectory() as directory:
+            path = Path(directory) / ".env.local"
+            self.assertEqual(mission_00._private_env(path), "")
+            path.write_text("COINGECKO_PRO_API_KEY=test-key")
+            path.chmod(0o644)
+            with self.assertRaises(ProbeError):
+                mission_00._private_env(path)
+            path.chmod(0o600)
+            self.assertIn("test-key", mission_00._private_env(path))
+            link = path.with_suffix(".link")
+            link.symlink_to(path)
+            with self.assertRaises(OSError):
+                mission_00._private_env(link)
+
+    def test_credentials_require_the_official_endpoint_and_safe_header(self):
+        with patch.object(mission_00.HTTP, "open") as send:
+            with self.assertRaises(ProbeError):
+                mission_00.request("https://another.invalid/ping", api_key="test-key")
+            with self.assertRaises(ProbeError):
+                mission_00.request(mission_00.CG + "/ping", api_key="key\r\nInjected: test")
+            send.assert_not_called()
+
+    def test_rejects_large_and_incomplete_responses(self):
+        class Response(BytesIO):
+            def getheader(self, _name):
+                return self.length
+
+        for body, header in ((b'{"answer": 1}', "10000"), (b" " * 33, None),
+                             (b"{}", "4"), (b"NaN", None)):
+            with self.subTest(header=header, body=body):
+                response = Response(body)
+                response.length = header
+                with (patch.object(mission_00.HTTP, "open", return_value=response),
+                      patch.object(mission_00, "MAX_RESPONSE_BYTES", 32)):
+                    with self.assertRaises(ProbeError):
+                        mission_00.request(mission_00.CG + "/ping")
+
+    def test_provider_timeout_and_retry_after_are_sanitized(self):
+        url = mission_00.CG + "/ping"
+        error = HTTPError(url, 429, "private", {"Retry-After": "23"}, BytesIO(b"private"))
+        with patch.object(mission_00.HTTP, "open", side_effect=error):
+            with self.assertRaises(mission_00.ProviderHTTPError) as caught:
+                mission_00.request(url)
+        self.assertEqual(caught.exception.retry_after, 23)
+        self.assertNotIn("private", str(caught.exception))
+        with patch.object(mission_00.HTTP, "open", side_effect=TimeoutError("private")):
+            with self.assertRaises(mission_00.ProviderTimeout) as caught:
+                mission_00.request(url)
+        self.assertNotIn("private", str(caught.exception))
+
+    def test_expired_deadline_prevents_provider_call(self):
+        with (patch.object(mission_00, "monotonic", return_value=11),
+              patch.object(mission_00.HTTP, "open") as send):
+            with self.assertRaises(mission_00.ProviderTimeout):
+                mission_00.request(mission_00.CG + "/ping", deadline=10)
+        send.assert_not_called()
 
 
 if __name__ == "__main__":

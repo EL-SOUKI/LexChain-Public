@@ -4,15 +4,20 @@
 import argparse
 from datetime import datetime, timezone
 from decimal import Decimal, InvalidOperation
+from email.utils import parsedate_to_datetime
+import http.client
 import json
 import os
 from pathlib import Path
 import re
 import socket
+import stat
 import sys
+from math import ceil
+from time import monotonic
 from urllib.error import HTTPError, URLError
 from urllib.parse import urlencode, urlsplit
-from urllib.request import HTTPRedirectHandler, Request, build_opener
+from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 
 if __package__:
     from . import signature_analysis as analysis
@@ -48,7 +53,36 @@ class NoRedirect(HTTPRedirectHandler):
         return None
 
 
-HTTP = build_opener(NoRedirect())
+HTTP = build_opener(ProxyHandler({}), NoRedirect())
+MAX_CONFIG_BYTES = 16 * 1024
+MAX_RESPONSE_BYTES = 2 * 1024 * 1024
+PROVIDER_TIMEOUT = 5
+
+
+class ProviderHTTPError(ProbeError):
+    def __init__(self, status, retry_after):
+        super().__init__(f"HTTP {status}")
+        self.status = status
+        self.retry_after = retry_after
+
+
+class ProviderTimeout(ProbeError):
+    """O provedor excedeu o tempo disponível."""
+
+
+def _private_env(path):
+    try:
+        fd = os.open(path, os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK)
+    except FileNotFoundError:
+        return ""
+    with os.fdopen(fd, "rb") as source:
+        mode = os.fstat(source.fileno()).st_mode
+        if not stat.S_ISREG(mode) or stat.S_IMODE(mode) != 0o600:
+            raise ProbeError(".env.local precisa ser arquivo regular privado (chmod 600)")
+        data = source.read(MAX_CONFIG_BYTES + 1)
+    if len(data) > MAX_CONFIG_BYTES:
+        raise ProbeError(".env.local excede o tamanho permitido")
+    return data.decode("utf-8")
 
 
 def config():
@@ -56,43 +90,91 @@ def config():
                "COINGECKO_BASE_URL", "SOLANA_RPC_URL")
     path = Path(__file__).resolve().parents[1] / ".env.local"
     values = {}
-    if path.is_file():
-        if path.is_symlink() or path.stat().st_mode & 0o077:
-            raise ProbeError(".env.local precisa ser arquivo regular privado (chmod 600)")
-        for line in path.read_text().splitlines():
-            match = re.fullmatch(r"\s*(?:export\s+)?(\w+)\s*=\s*(.*?)\s*", line)
-            if match and match[1] in allowed:
-                values[match[1]] = match[2].strip("'\x22")
+    try:
+        content = _private_env(path)
+    except (OSError, UnicodeError):
+        raise ProbeError("arquivo de configuração inacessível ou inválido") from None
+    for line in content.splitlines():
+        match = re.fullmatch(r"\s*(?:export\s+)?(\w+)\s*=\s*(.*?)\s*", line)
+        if match and match[1] in allowed:
+            values[match[1]] = match[2].strip("'\x22")
     values.update({key: os.environ[key] for key in allowed if key in os.environ})
     return values
 
 
-def request(url, *, body=None, api_key=None):
-    headers = {"Accept": "application/json", "User-Agent": "LexChain-Mission00"}
-    if api_key:
+def _invalid_constant(_value):
+    raise ValueError("constante JSON inválida")
+
+
+def _retry_delay(value):
+    if re.fullmatch(r"[0-9]{1,5}", value):
+        return max(1, int(value))
+    try:
+        until = parsedate_to_datetime(value)
+        if until.tzinfo is not None:
+            return max(1, ceil((until - datetime.now(timezone.utc)).total_seconds()))
+    except (ValueError, OverflowError):
+        pass
+    return 60
+
+
+def request(url, *, body=None, api_key=None, deadline=None):
+    headers = {"Accept": "application/json", "User-Agent": "LexChain"}
+    if api_key is not None:
+        if not url.startswith(CG + "/") or not re.fullmatch(r"[!-~]{1,256}", api_key):
+            raise ProbeError("configuração CoinGecko inválida")
         headers["x-cg-pro-api-key"] = api_key
     if body is not None:
         headers["Content-Type"] = "application/json"
         body = json.dumps(body).encode()
+    now = monotonic()
+    deadline = min(now + PROVIDER_TIMEOUT, deadline) if deadline is not None else now + PROVIDER_TIMEOUT
+    if deadline <= now:
+        raise ProviderTimeout("tempo limite do provedor excedido")
     try:
-        with HTTP.open(Request(url, data=body, headers=headers), timeout=10) as response:
-            return json.load(response, parse_float=Decimal)
+        with HTTP.open(Request(url, data=body, headers=headers), timeout=deadline - now) as response:
+            length = response.getheader("Content-Length")
+            if length is not None and (not re.fullmatch(r"[0-9]{1,10}", length)
+                                       or int(length) > MAX_RESPONSE_BYTES):
+                raise ProbeError("tamanho da resposta do provedor inválido")
+            data = bytearray()
+            while monotonic() < deadline:
+                chunk = response.read1(min(65536, MAX_RESPONSE_BYTES + 1 - len(data)))
+                if monotonic() >= deadline:
+                    break
+                if not chunk:
+                    if length is not None and len(data) != int(length):
+                        raise ProbeError("resposta do provedor incompleta")
+                    result = json.loads(data, parse_float=Decimal, parse_constant=_invalid_constant)
+                    if monotonic() >= deadline:
+                        break
+                    return result
+                data.extend(chunk)
+                if len(data) > MAX_RESPONSE_BYTES:
+                    raise ProbeError("resposta do provedor excede o tamanho permitido")
+            raise ProviderTimeout("tempo limite do provedor excedido")
     except HTTPError as exc:
-        raise ProbeError(f"HTTP {exc.code}") from None
+        retry_after = exc.headers.get("Retry-After", "") if exc.headers else ""
+        exc.close()
+        raise ProviderHTTPError(exc.code, _retry_delay(retry_after)) from None
     except URLError as exc:
         reason = exc.reason
         if isinstance(reason, socket.gaierror):
             raise ProbeError(f"falha DNS ({reason.errno})") from None
+        if isinstance(reason, TimeoutError):
+            raise ProviderTimeout("tempo limite do provedor excedido") from None
         raise ProbeError("falha de conexão") from None
-    except (TimeoutError, OSError):
-        raise ProbeError("falha de conexão ou timeout") from None
-    except (ValueError, UnicodeError):
+    except TimeoutError:
+        raise ProviderTimeout("tempo limite do provedor excedido") from None
+    except (OSError, http.client.HTTPException):
+        raise ProbeError("falha de conexão") from None
+    except (ValueError, UnicodeError, RecursionError, InvalidOperation):
         raise ProbeError("resposta sem JSON válido") from None
 
 
-def rpc_call(url, method, *params):
+def rpc_call(url, method, *params, deadline=None):
     data = request(url, body={"jsonrpc": "2.0", "id": 1,
-                             "method": method, "params": params})
+                             "method": method, "params": params}, deadline=deadline)
     if not isinstance(data, dict):
         raise ProbeError("resposta JSON-RPC inválida")
     if "error" in data:

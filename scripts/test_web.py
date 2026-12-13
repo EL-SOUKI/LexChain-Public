@@ -3,14 +3,15 @@
 from http.client import HTTPResponse
 from io import BytesIO
 from types import SimpleNamespace
+from unittest.mock import patch
 import json
 import unittest
 
-from mission_00 import ProbeError
+from mission_00 import MAINNET, ProbeError, ProviderHTTPError, ProviderTimeout
 from test_mission_00 import MINT as OTHER, SIGNATURE, TIMESTAMP, USDC, balance, trade, transaction
 from test_pool_correlation import PDA, USER_IN, USER_OUT, transfer
 from verify_evidence import verify_evidence
-from web_mvp import discover, request_handler
+from web_mvp import MAX_EVIDENCE, RequestBudget, discover, live_analysis, request_handler
 
 POOL, MINT, SECOND = "4" * 32, "5" * 32, "9" * 32
 
@@ -37,7 +38,7 @@ class Fixture:
     def cg(self, path, **params):
         self.calls.append(path)
         if path == f"/pools/{OTHER}":
-            raise ProbeError("HTTP 404")
+            raise ProviderHTTPError(404, 60)
         if path in {f"/pools/{pool}" for pool in self.pools}:
             return {"data": {"attributes": {"address": path.rsplit("/", 1)[1]}, "relationships": {
                 "base_token": {"data": {"id": "solana_" + MINT}},
@@ -84,8 +85,10 @@ class WebTest(unittest.TestCase):
         if isinstance(body, str):
             body = body.encode()
         body = body or b""
-        headers = {**(headers or {}), "Content-Length": str(len(body))}
-        lines = [f"{method} {path} HTTP/1.1", *(f"{k}: {v}" for k, v in headers.items())]
+        headers = list((headers or {}).items()) if isinstance(headers, dict) else list(headers or ())
+        if not any(name.lower() == "content-length" for name, _ in headers):
+            headers.append(("Content-Length", str(len(body))))
+        lines = [f"{method} {path} HTTP/1.1", *(f"{k}: {v}" for k, v in headers)]
         streams = HTTPStreams("\r\n".join([*lines, "", ""]).encode() + body)
         self.handler(streams, ("127.0.0.1", 0), None)
         response = HTTPResponse(SimpleNamespace(makefile=lambda _: BytesIO(streams.response.getvalue())))
@@ -260,3 +263,103 @@ class WebTest(unittest.TestCase):
         status, data = self.analyze()
         self.assertEqual(status, 502)
         self.assertNotIn(b"private", data)
+
+
+    def test_analysis_requires_exact_json_shape_and_a_64_byte_signature(self):
+        for body in (json.dumps({"signature": "z" * 88}), json.dumps({"signature": "2" * 64}),
+                     json.dumps({"signature": SIGNATURE, "other": 1}),
+                     '{"signature":"invalid","signature":"'+SIGNATURE+'"}', b'{"signature":"\xff"}'):
+            with self.subTest(body=body):
+                self.assertEqual(self.call("POST", "/api/analyze", body,
+                                           {"Content-Type": "application/json"})[0], 400)
+        self.assertEqual(self.fixture.calls, [])
+
+    def test_rejects_ambiguous_and_truncated_bodies(self):
+        headers = [("Content-Type", "application/json"), ("Content-Length", "2")]
+        for duplicate in ("Content-Length", "Content-Type"):
+            self.assertEqual(self.call("POST", "/api/analyze", "{}", headers +
+                                       [(duplicate, "2")])[0], 400 if duplicate == "Content-Length" else 415)
+        self.assertEqual(self.call("POST", "/api/analyze", "{", headers)[0], 400)
+        for name in ("Transfer-Encoding", "Content-Encoding"):
+            self.assertEqual(self.call("POST", "/api/analyze", "{}", headers + [(name, "")])[0], 415)
+        self.assertEqual(self.fixture.calls, [])
+
+    def test_file_and_analysis_size_limits(self):
+        headers = {"Content-Type": "application/json"}
+        self.assertEqual(self.call("POST", "/api/analyze", b" " * 513, headers)[0], 413)
+        for path in ("/api/verify", "/api/pdf"):
+            self.assertEqual(self.call("POST", path, b" " * (MAX_EVIDENCE + 1), headers)[0], 413)
+            self.assertEqual(self.call("POST", path, b" " * MAX_EVIDENCE, headers)[0], 422)
+            self.assertEqual(self.call("POST", path, b"{}", dict(headers, **{
+                "X-Expected-SHA256": "invalid"}))[0], 400)
+        self.assertEqual(self.fixture.calls, [])
+
+    def test_body_deadline_rejects_a_late_read(self):
+        with patch("web_mvp.monotonic", side_effect=[0, 0, 0, 6]):
+            status, _ = self.analyze()
+        self.assertEqual(status, 408)
+        self.assertEqual(self.fixture.calls, [])
+
+    def test_analysis_quota_recovers_and_leaves_verification_available(self):
+        with patch("web_mvp.monotonic", return_value=10) as clock:
+            status, report = self.analyze()
+            self.assertEqual(status, 200)
+            for _ in range(11):
+                self.assertEqual(self.analyze("invalid")[0], 400)
+            self.assertEqual(self.analyze()[0], 429)
+            self.assertEqual(self.response_headers["Retry-After"], "60")
+            self.assertEqual(self.fixture.calls.count("getTransaction"), 1)
+            self.assertEqual(self.call("POST", "/api/verify", report,
+                                       {"Content-Type": "application/json"})[0], 200)
+            clock.return_value = 70
+            self.assertEqual(self.analyze()[0], 200)
+
+    def test_coingecko_throttle_stops_followup_calls_until_retry_after(self):
+        budget = RequestBudget(120)
+
+        def analyze(signature):
+            return live_analysis(signature, coingecko_budget=budget)
+
+        self.handler = request_handler(analyze)
+        settings = {"COINGECKO_PRO_API_KEY": "test-key", "SOLANA_RPC_URL": "https://rpc.invalid/"}
+        with (patch("web_mvp.monotonic", return_value=10) as clock,
+              patch("web_mvp.providers.config", return_value=settings),
+              patch("web_mvp.providers.rpc_call", side_effect=[MAINNET, self.fixture.tx] * 3) as rpc,
+              patch("web_mvp.providers.request", side_effect=ProviderHTTPError(429, 17)) as cg):
+            self.assertEqual(self.analyze()[0], 503)
+            self.assertEqual(self.response_headers["Retry-After"], "17")
+            self.assertEqual(self.analyze()[0], 503)
+            self.assertEqual(cg.call_count, 1)
+            self.assertEqual(cg.call_args.kwargs["deadline"], 35)
+            self.assertEqual(rpc.call_args.kwargs["deadline"], 35)
+            clock.return_value = 27
+            self.assertEqual(self.analyze()[0], 503)
+            self.assertEqual(cg.call_count, 2)
+
+    def test_provider_timeout_is_distinct_and_sanitized(self):
+        with patch.object(self.fixture, "cg", side_effect=ProviderTimeout("private URL")):
+            status, data = self.analyze()
+        self.assertEqual(status, 504)
+        self.assertNotIn(b"private", data)
+        self.assertEqual(self.analyze()[0], 200)
+
+    def test_quote_timeout_keeps_corroborated_facts(self):
+        cg = self.fixture.cg
+
+        def timeout_on_quote(path, **params):
+            if path.endswith("/ohlcv/hour"):
+                raise ProviderTimeout("private URL")
+            return cg(path, **params)
+
+        with patch.object(self.fixture, "cg", timeout_on_quote):
+            status, report = self.analyze()
+        self.assertEqual(status, 200)
+        self.assertNotIn(b"private", report)
+        evidence = json.loads(report)["evidencia"]
+        self.assertEqual(evidence["limitacoes"]["cotacao_status"], "indisponivel")
+        self.assertEqual(evidence["fatos_on_chain"]["pool"], POOL)
+
+    def test_token_metadata_is_reused_between_pool_legs(self):
+        self.use_disjoint_pool_legs()
+        self.assertEqual(self.analyze()[0], 409)
+        self.assertEqual(self.fixture.calls.count(f"/tokens/{MINT}"), 1)
