@@ -87,6 +87,11 @@ p { line-height: 1.6; }
 #analysis .example { background: transparent; color: #e4f4e8; border-color: #527461; }
 #analysis .example:hover { background: #244737; }
 .example span { color: #c8e2cf; font-size: .82rem; }
+.use-terms { margin: .75rem 0 0; color: #c8e2cf; font-size: .85rem; }
+.use-terms a, .legal a { text-decoration: underline; }
+.terms-consent { display: flex; align-items: center; gap: .55rem; margin-top: .3rem; }
+.terms-consent input { flex: none; width: 1.15rem; height: 1.15rem; min-height: 0; margin: 0; accent-color: var(--mint); }
+.terms-consent label { margin: 0; padding-block: .25rem; cursor: pointer; }
 #pool-choice { border-top: 1px solid #527461; padding-top: .9rem; margin-top: .9rem; }
 
 label { display: block; font-size: .86rem; font-weight: 700; margin-bottom: .45rem; }
@@ -142,6 +147,8 @@ button:disabled { opacity: .65; cursor: wait; }
 }
 .report-grid > .estimate-card { background: #eaf5e7; }
 .report-grid > .coverage-card { border-top: .25rem solid #4f8768; }
+.data-source { margin: .35rem 0 0; color: var(--muted); font-size: .85rem; }
+.data-source a { font-size: .875rem; text-decoration: underline; }
 .limitations-card { background: #fffbf1; border-color: #e5d7bd; }
 .limitations-card, .facts, .movements { margin-top: .9rem; }
 dl { margin: .85rem 0 0; }

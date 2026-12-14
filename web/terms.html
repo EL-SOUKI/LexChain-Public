@@ -1,0 +1,31 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Terms of Use and Privacy Notice — LexChain</title>
+  <link rel="stylesheet" href="/style.css">
+</head>
+<body>
+  <header class="top"><div class="shell top-inner"><a class="brand" href="/">LexChain</a></div></header>
+  <main class="shell workspace legal">
+    <article class="facts">
+      <h1>Terms of Use</h1>
+      <p>Version {{TERMS_VERSION}}</p>
+      <p>LexChain offers read-only analysis of public Solana transactions. The CoinGecko API belongs to Gecko Labs Pte. Ltd. Transaction records come from Solana RPC. The operator of this LexChain instance is responsible for offering the service and for explaining the sources, accuracy, limitations and risks of the information it displays.</p>
+      <p>Use CoinGecko information through LexChain only as permitted by the <a href="https://www.coingecko.com/en/api_terms">CoinGecko API Terms</a>, the <a href="https://www.coingecko.com/en/terms">website terms</a> and the applicable license. Respect usage limits and access controls. Do not collect the data in bulk, redistribute or sublicense it, or resell access without authorization. A visible price or an enabled download does not grant redistribution rights.</p>
+      <p>Candles, estimates and coverage depend on third-party sources and can be incomplete or inaccurate. Crypto markets are volatile. Verify source data independently before relying on it. LexChain provides historical information for reference and does not provide investment, legal or tax advice. To the extent permitted by law, CoinGecko has no liability to LexChain users for their use of the CoinGecko API, the data shown in LexChain or any resulting decision or outcome.</p>
+    </article>
+    <article id="privacy" class="facts">
+      <h2>Privacy Notice</h2>
+      <p><strong>Analysis and acceptance.</strong> LexChain checks your acceptance and its version with each analysis request. The application processes them and the submitted signature in memory. It keeps no acceptance history, accounts, tracking cookies or request-body logs. The Solana RPC provider receives the signature to retrieve the public transaction. Public transaction records can link to wallet activity.</p>
+      <p><strong>Solana RPC provider.</strong> {{RPC_PRIVACY_NOTICE}}</p>
+      <p><strong>CoinGecko.</strong> LexChain sends pool and token identifiers, timestamps and query parameters from the server to match trades and look up historical prices. CoinGecko receives the server’s API requests and connection metadata. Its <a href="https://www.coingecko.com/en/privacy">privacy policy</a> describes transfers outside Singapore and retention based on the service, operational needs and applicable legal obligations.</p>
+      <p><strong>Evidence uploads.</strong> LexChain processes uploaded JSON and optional reference digests in memory to verify integrity or, when enabled, generate a PDF. The application does not write these inputs to persistent storage, forward them to providers or log their contents. Copies you download or share are under your control.</p>
+      <p><strong>Hosting and retention.</strong> The hosted demo uses Render, which handles connections and can process network metadata such as IP addresses. Render documents dashboard log retention of 7 days for Hobby, 14 days for Pro and 30 days for Scale and Enterprise. It stores those logs in the service region. The workspace plan and any log streams determine the applicable retention. See <a href="https://render.com/docs/logging#retention-period">Render log retention</a> and the <a href="https://render.com/privacy">Render privacy policy</a>.</p>
+      <p><strong>Project contact.</strong> {{PROJECT_CONTACT}}</p>
+      <p>Use this channel for access, correction or deletion requests and share only the information needed to handle your request. The operator handles records it controls subject to applicable retention obligations. Public Solana records are maintained by the network.</p>
+    </article>
+  </main>
+</body>
+</html>

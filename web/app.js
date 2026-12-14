@@ -4,6 +4,7 @@ const byId = (id) => document.getElementById(id);
 const analysis = byId("analysis");
 const analyzeButton = analysis.querySelector('button[type="submit"]');
 const exampleButton = byId("try-example");
+const termsAcceptance = byId("accept-terms");
 const verification = byId("verification");
 const result = byId("result");
 const poolChoice = byId("pool-choice");
@@ -139,7 +140,9 @@ function render({ evidencia: evidence, sha256 }, file) {
   }
   add(limitations, "li", "Discovery depends on indexed trades and may miss other route legs.");
   byId("download").hidden = !file;
-  fields("digest", [["Evidence SHA-256", sha256]]);
+  byId("exports-paused").hidden = Boolean(file);
+  byId("digest").hidden = !file;
+  fields("digest", file ? [["Evidence SHA-256", sha256]] : []);
   result.hidden = false;
 }
 
@@ -165,6 +168,7 @@ exampleButton.addEventListener("click", () => {
 analysis.addEventListener("submit", async (event) => {
   event.preventDefault();
   if (analyzeButton.disabled) return;
+  if (!termsAcceptance.reportValidity()) return;
   result.hidden = true;
   activeEvidence = undefined;
   poolChoices.clear();
@@ -178,7 +182,9 @@ analysis.addEventListener("submit", async (event) => {
   exampleButton.disabled = true;
   status(analysis, "Looking up the finalized transaction and indexed pool trades…");
   try {
-    const response = await post("/api/analyze", JSON.stringify({ signature }), {}, 35000);
+    const response = await post("/api/analyze", JSON.stringify({
+      signature, accept_terms: termsAcceptance.checked, terms_version: termsAcceptance.value,
+    }), {}, 35000);
     if (!response.ok) {
       const data = parseReport(await response.text());
       if (response.status === 409 && data.scope === "pool_leg") {
@@ -197,14 +203,15 @@ analysis.addEventListener("submit", async (event) => {
         status(analysis, data.message);
         poolSelect.focus();
       } else {
+        if (response.status === 403 && data.terms_version) termsAcceptance.checked = false;
         status(analysis, data.message, response.status === 404 ? "unavailable" : "error");
       }
       return;
     }
     const file = await response.blob();
     const report = parseReport(await file.text());
-    render(report, file);
-    status(analysis, "Evidence report ready.");
+    render(report, report.sha256 ? file : undefined);
+    status(analysis, "Analysis ready.");
   } catch (error) {
     const message = error.name === "TimeoutError" ? "Analysis timed out. Try again."
       : "Analysis could not be completed. Try again.";

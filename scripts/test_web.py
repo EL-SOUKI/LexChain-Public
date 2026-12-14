@@ -81,7 +81,7 @@ class HTTPStreams:
 class WebTest(unittest.TestCase):
     def setUp(self):
         self.fixture = Fixture()
-        self.handler = request_handler(self.fixture.analyze)
+        self.handler = request_handler(self.fixture.analyze, public_exports=True)
 
     def call(self, method, path, body=None, headers=None):
         if isinstance(body, str):
@@ -99,7 +99,8 @@ class WebTest(unittest.TestCase):
         return response.status, response.read()
 
     def analyze(self, signature=SIGNATURE):
-        return self.call("POST", "/api/analyze", json.dumps({"signature": signature}),
+        payload = {"signature": signature, "accept_terms": True, "terms_version": "1"}
+        return self.call("POST", "/api/analyze", json.dumps(payload),
                          {"Content-Type": "application/json"})
 
     def test_render_health_check_uses_no_provider_or_proxy_headers(self):
@@ -121,13 +122,14 @@ class WebTest(unittest.TestCase):
               patch("web_mvp.build_server") as server,
               redirect_stdout(StringIO())):
             main()
-        server.assert_called_once_with("0.0.0.0", 11000, coingecko_rpm=60)
+        server.assert_called_once_with("0.0.0.0", 11000, coingecko_rpm=60, public_exports=False)
         local_config.assert_not_called()
 
     def test_render_start_rejects_invalid_environment_without_logging_values(self):
         valid = {"RENDER": "true", "PORT": "11000", "COINGECKO_RPM": "60",
                  "COINGECKO_PRO_API_KEY": "test-key", "SOLANA_RPC_URL": "https://rpc.invalid/"}
         for overrides in ({"PORT": "private-value"}, {"COINGECKO_RPM": "private-value"},
+                          {"PUBLIC_COINGECKO_EXPORTS": "private-value"},
                           {"COINGECKO_PRO_API_KEY": ""}, {"SOLANA_RPC_URL": "https://[private-value"}):
             with (self.subTest(overrides=overrides),
                   patch.dict(os.environ, valid | overrides, clear=True),
@@ -140,6 +142,114 @@ class WebTest(unittest.TestCase):
                 self.assertNotIn("private-value", stderr.getvalue())
                 self.assertNotIn("test-key", stderr.getvalue())
                 server.assert_not_called()
+
+    def test_report_labels_market_data_and_solana_rpc_separately(self):
+        status, page = self.call("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertRegex(page, rb'<dl id="estimate"></dl>\s*<p[^>]*>\s*'
+                               rb'<a href="https://www\.coingecko\.com/en/api">Powered by CoinGecko API</a>')
+        self.assertRegex(page, rb'<h3>Corroborated SPL token movements</h3>\s*<p[^>]*>.*Solana RPC')
+
+    def test_exports_disabled_by_default_keep_analysis_and_verification(self):
+        original = self.fixture.analyze(SIGNATURE)
+        document = json.loads(original)
+        self.handler = request_handler(self.fixture.analyze)
+
+        status, data = self.analyze()
+        self.assertEqual(status, 200)
+        displayed = json.loads(data)
+        self.assertEqual(set(displayed), {"evidencia"})
+        view = displayed["evidencia"]
+        self.assertEqual(set(view), {"fatos_on_chain", "estimativas", "limitacoes", "escopo"})
+        self.assertEqual(view["fatos_on_chain"], document["evidencia"]["fatos_on_chain"])
+        self.assertEqual(view["estimativas"], {key: value for key, value in
+                         document["evidencia"]["estimativas"].items() if key != "candle_ohlcv"})
+        self.assertNotIn("cotacao_erro", view["limitacoes"])
+
+        headers = {"Content-Type": "application/json", "X-Expected-SHA256": document["sha256"]}
+        before = self.fixture.calls.copy()
+        with patch("web_mvp.render_pdf") as render:
+            status, data = self.call("POST", "/api/pdf", original, headers)
+            self.assertEqual(status, 403)
+            self.assertEqual(self.response_headers["Cache-Control"], "no-store")
+            self.assertNotIn("Content-Disposition", self.response_headers)
+            render.assert_not_called()
+        status, data = self.call("POST", "/api/verify", original, headers)
+        self.assertEqual((status, json.loads(data)), (200, {"sha256": document["sha256"]}))
+        self.assertEqual(self.call("POST", "/api/verify", original,
+                                   headers | {"X-Expected-SHA256": "0" * 64})[0], 422)
+        self.assertEqual(self.fixture.calls, before)
+
+    def test_exports_disabled_keep_pool_selection_without_downloads(self):
+        self.use_disjoint_pool_legs()
+        self.handler = request_handler(self.fixture.analyze)
+        status, data = self.analyze()
+        self.assertEqual(status, 409)
+        payload = json.loads(data)
+        self.assertEqual(set(payload), {"scope", "message", "pools"})
+        self.assertEqual([pool["evidencia"]["fatos_on_chain"]["pool"] for pool in payload["pools"]],
+                         [POOL, SECOND])
+        for pool in payload["pools"]:
+            self.assertEqual(set(pool), {"evidencia"})
+            self.assertNotIn("proveniencia", pool["evidencia"])
+            self.assertNotIn("candle_ohlcv", pool["evidencia"]["estimativas"])
+
+    def test_start_explicitly_enables_public_exports(self):
+        with (patch.dict(os.environ, {"PUBLIC_COINGECKO_EXPORTS": "true"}, clear=True),
+              patch("sys.argv", ["web_mvp"]), patch("web_mvp.build_server") as server,
+              redirect_stdout(StringIO())):
+            main()
+        server.assert_called_once_with("127.0.0.1", 8000, coingecko_rpm=120, public_exports=True)
+
+    def test_terms_and_privacy_are_available_without_analysis(self):
+        status, page = self.call("GET", "/")
+        self.assertEqual(status, 200)
+        self.assertIn(b'href="/terms"', page)
+        self.assertIn(b'href="/terms#privacy"', page)
+        status, page = self.call("GET", "/terms")
+        self.assertEqual(status, 200)
+        self.assertIn(b'<h1>Terms of Use</h1>', page)
+        self.assertIn(b'id="privacy"', page)
+        self.assertIn(b'href="https://www.coingecko.com/en/api_terms"', page)
+        self.assertEqual(self.fixture.calls, [])
+
+    def test_analysis_requires_explicit_acceptance_of_current_terms(self):
+        cases = ({}, {"terms_version": "1"}, {"accept_terms": True},
+                 {"accept_terms": False, "terms_version": "1"},
+                 {"accept_terms": 1, "terms_version": "1"},
+                 {"accept_terms": True, "terms_version": "0"})
+        for acceptance in cases:
+            with self.subTest(acceptance=acceptance):
+                status, body = self.call("POST", "/api/analyze",
+                                         json.dumps({"signature": SIGNATURE, **acceptance}),
+                                         {"Content-Type": "application/json"})
+                self.assertEqual(status, 403)
+                self.assertEqual(json.loads(body)["terms_version"], "1")
+        self.assertEqual(self.fixture.calls, [])
+        self.assertEqual(self.analyze()[0], 200)
+        self.assertIn("getTransaction", self.fixture.calls)
+
+    def test_terms_versions_and_public_privacy_settings_are_rendered(self):
+        with patch.dict(os.environ, {"PROJECT_CONTACT_EMAIL": "project@example.invalid",
+                                     "SOLANA_RPC_PRIVACY_NOTICE": "Example RPC <public policy>",
+                                     "SOLANA_RPC_URL": "https://rpc.invalid/private-test-path"}, clear=True):
+            self.handler = request_handler(self.fixture.analyze)
+        _, page = self.call("GET", "/")
+        self.assertIn(b'id="accept-terms" type="checkbox" value="1" required', page)
+        self.assertIn(b'Terms of Use (version 1)', page)
+        _, page = self.call("GET", "/terms")
+        self.assertIn(b'Version 1', page)
+        self.assertIn(b'mailto:project@example.invalid', page)
+        self.assertIn(b'Example RPC &lt;public policy&gt;', page)
+        self.assertNotIn(b'private-test-path', page)
+
+    def test_missing_or_invalid_project_contact_does_not_create_a_public_link(self):
+        with patch.dict(os.environ, {"PROJECT_CONTACT_EMAIL": 'bad@example.invalid?subject=bad'}, clear=True):
+            self.handler = request_handler(self.fixture.analyze)
+        _, page = self.call("GET", "/terms")
+        self.assertIn(b'This instance has not published a project contact.', page)
+        self.assertNotIn(b'mailto:', page)
+        self.assertNotIn(b'subject=bad', page)
 
     def test_http_discovery_export_and_verification(self):
         self.assertEqual(self.call("GET", "/")[0], 200)

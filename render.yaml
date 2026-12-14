@@ -13,6 +13,12 @@ services:
         value: "3.14.10"
       - key: COINGECKO_RPM
         value: "60"
+      - key: PUBLIC_COINGECKO_EXPORTS
+        value: "false"
+      - key: PROJECT_CONTACT_EMAIL
+        sync: false
+      - key: SOLANA_RPC_PRIVACY_NOTICE
+        sync: false
       - key: COINGECKO_PRO_API_KEY
         sync: false
       - key: SOLANA_RPC_URL

@@ -109,6 +109,41 @@ class EvidenceTest(unittest.TestCase):
         with self.assertRaises(ValueError):
             verify_evidence(data.replace(b'"versao_schema":1', b'"versao_schema":2'))
 
+    def test_atribuicao_coingecko_integra_o_sha_sem_invalidar_v1_e_v2_antigos(self):
+        from export_evidence import export_evidence
+        from verify_evidence import canonical_json, verify_evidence
+
+        # Digests da fixture exportada antes de incluir a atribuição.
+        legacy_digests = (
+            "80b4337a32de678d1041139eb3f7d8473f3eb1ec7a365a81f61a77f9bb8e58fe",
+            "d4bdb600434265bd7ca184e6a61697ef8671a5b25d8f1a8309d39b34bea473b9",
+        )
+        analysis = self.engine.analyze()
+        for other_pools, old_digest in zip((None, []), legacy_digests):
+            with self.subTest(other_pools=other_pools):
+                data = export_evidence(analysis, other_pools=other_pools)
+                stored = json.loads(data)
+                evidence = stored["evidencia"]
+                sources = evidence["proveniencia"]
+                new_digest = stored["sha256"]
+                self.assertEqual(sources.get("atribuicao_coingecko"), {
+                    "texto": "Powered by CoinGecko API", "url": "https://www.coingecko.com/en/api",
+                })
+                self.assertEqual(sources["transacao"]["provedor"], "Solana RPC")
+                self.assertEqual(verify_evidence(data, new_digest), new_digest)
+
+                sources["atribuicao_coingecko"]["url"] = "https://example.invalid"
+                stored["sha256"] = hashlib.sha256(canonical_json(evidence)).hexdigest()
+                with self.assertRaisesRegex(ValueError, "atribuicao_coingecko.url"):
+                    verify_evidence(canonical_json(stored) + b"\n")
+
+                del sources["atribuicao_coingecko"]
+                stored["sha256"] = new_digest
+                with self.assertRaisesRegex(ValueError, "SHA-256 divergente"):
+                    verify_evidence(canonical_json(stored) + b"\n")
+                stored["sha256"] = old_digest
+                self.assertEqual(verify_evidence(canonical_json(stored) + b"\n", old_digest), old_digest)
+
     def test_rejeita_estrutura_invalida_com_hash_recalculado(self):
         from export_evidence import export_evidence
         from verify_evidence import verify_evidence

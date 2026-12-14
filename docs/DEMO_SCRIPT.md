@@ -2,7 +2,7 @@
 
 **CoinGecko Long Tail Hackathon · Consumer Apps**
 
-Open the [live demo](https://lexchain-argo.onrender.com) before recording. Load the SAMO/USDC example once and keep the resulting JSON and PDF ready. If a provider times out during the recording, identify the saved result as a previous run and continue with it. Use the values shown in the report you present.
+Open the [live demo](https://lexchain-argo.onrender.com) before recording and load the SAMO/USDC example once. Prepare JSON and PDF for the download segment only if exports are authorized and enabled. If a provider times out during the recording, identify any authorized saved result as a previous run. Use the values shown in the report you present.
 
 ## 0:00–0:25 · The problem
 
@@ -12,7 +12,7 @@ Open the [live demo](https://lexchain-argo.onrender.com) before recording. Load 
 
 ## 0:25–1:00 · The long-tail trade
 
-*Click **Try an example** to start the analysis. Open a corroborated pool if the selector appears.*
+*Read and accept the displayed Terms of Use, then click **Try an example**. Open a corroborated pool if the selector appears.*
 
 “This is SAMO against USDC on Orca. LexChain reads the finalized Solana transaction and matches it to a trade in the same pool using CoinGecko Pro. It checks the signature, block time, and exact amounts for both mints against the SPL token movements.”
 
@@ -24,7 +24,7 @@ Open the [live demo](https://lexchain-argo.onrender.com) before recording. Load 
 
 ## 1:40–2:30 · Keep and verify the evidence
 
-*Download JSON and PDF. Show the evidence SHA-256 in the report or PDF, then upload the JSON in **Verify evidence**. Paste the previously captured digest as the reference and click **Verify integrity**.*
+*When downloads are enabled, download JSON and PDF and show the evidence SHA-256. While downloads are paused, show the pause notice and use a previously issued report you are authorized to use or a fixture for the verification segment. Upload the JSON in **Verify evidence**, paste its trusted digest and click **Verify integrity**.*
 
 “The PDF is readable, and the JSON carries the data and provenance for the same pool leg. The verifier checks the JSON and its SHA-256. Comparing the result with a digest you already trust helps detect a replacement of both the file contents and the embedded digest. To authenticate the transaction itself, check the source data.”
 

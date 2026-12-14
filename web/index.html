@@ -18,13 +18,18 @@
         <div class="hero-copy">
           <p class="network"><span></span> Solana mainnet</p>
           <h1>Trace a swap.<br><em>Keep the evidence.</em></h1>
-          <p class="intro">Turn a finalized Solana signature into a pool-level evidence report with token movements, historical USD estimates and verifiable downloads.</p>
+          <p class="intro">Turn a finalized Solana signature into a pool-level report with token movements and historical USD estimates. Verify existing evidence files by SHA-256.</p>
         </div>
         <div class="analysis-panel">
           <h2>Analyze a transaction</h2>
           <form id="analysis">
             <label for="signature">Transaction signature</label>
             <input id="signature" name="signature" placeholder="Paste a base58 signature" maxlength="88" spellcheck="false" autocomplete="off" required>
+            <p class="use-terms">Read the <a href="/terms">Terms of Use</a> and <a href="/terms#privacy">Privacy Notice</a>.</p>
+            <div class="terms-consent">
+              <input id="accept-terms" type="checkbox" value="{{TERMS_VERSION}}" required autocomplete="off">
+              <label for="accept-terms">I accept the Terms of Use (version {{TERMS_VERSION}})</label>
+            </div>
             <button type="submit">Analyze swap <span aria-hidden="true">→</span></button>
             <button id="try-example" type="button" class="example" data-signature="3Xz7LnmnWBAJsmdBxgFwfvAc7i77z59xfXurHRXrdACTpPhG1d4QZhn4Y6gQu84CrcDFSxSyNyvHgJK6fizRPjUt">Try an example <span>SAMO / USDC</span></button>
           </form>
@@ -44,16 +49,18 @@
             <p id="pair" class="pair"></p>
           </div>
           <div class="download-actions">
-            <button id="download" type="button" class="secondary">Download JSON ↓</button>
-            <button id="download-pdf" type="button" class="secondary">Download PDF ↓</button>
+            <button id="download" type="button" class="secondary" hidden>Download JSON ↓</button>
+            <button id="download-pdf" type="button" class="secondary" hidden>Download PDF ↓</button>
           </div>
         </div>
+        <p id="exports-paused" class="status" hidden>Public downloads are paused. You can still verify a report you already have.</p>
         <p id="download-status" class="status" role="status" hidden></p>
         <p id="partial-notice"><strong>Selected pool leg only.</strong> Other legs may exist beyond the corroborated pools.</p>
         <div class="report-grid">
           <section class="estimate-card">
             <h3>Historical estimate</h3>
             <dl id="estimate"></dl>
+            <p class="data-source"><a href="https://www.coingecko.com/en/api">Powered by CoinGecko API</a></p>
           </section>
           <section class="coverage-card">
             <h3>Hourly coverage</h3>
@@ -63,6 +70,7 @@
         <section class="limitations-card"><h3>Limitations</h3><ul id="limitations"></ul></section>
         <section class="movements">
           <h3>Corroborated SPL token movements</h3>
+          <p class="data-source">Transaction data from Solana RPC</p>
           <table role="table" aria-label="Corroborated SPL token movements">
             <thead role="rowgroup"><tr role="row"><th role="columnheader" scope="col">Token and mint</th><th role="columnheader" scope="col">Quantity</th><th role="columnheader" scope="col">Raw delta</th><th role="columnheader" scope="col">Account indices</th></tr></thead>
             <tbody id="amounts" role="rowgroup"></tbody>
@@ -87,6 +95,6 @@
       </section>
     </div>
   </main>
-  <footer class="shell">LexChain <span>·</span> Evidence schemas v1 and v2 <span>·</span> Market data by <a href="https://www.coingecko.com/en/api">CoinGecko</a></footer>
+  <footer class="shell">LexChain <span>·</span> <a href="/terms">Terms of Use</a> <span>·</span> <a href="/terms#privacy">Privacy Notice</a></footer>
 </body>
 </html>

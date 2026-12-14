@@ -15,8 +15,8 @@ corroboradas, o download JSON v2 registra em `evidencia.escopo` a pool
 selecionada, as demais pools corroboradas observadas (ordenadas por endereço)
 e `operacao_completa: false`. Uma lista vazia significa que a descoberta não
 corroborou outras pools com os dados disponíveis. Para várias pools, o HTTP 409
-mantém `pools` para visualização e oferece em `downloads` o JSON canônico de
-cada perna, indexado pelo endereço de sua pool.
+mantém `pools` para visualização. Com exportações habilitadas, `downloads`
+contém o JSON canônico de cada perna, indexado pelo endereço da pool.
 
 A descoberta depende da cobertura de pools e trades pela CoinGecko. Para a estimativa,
 seleciona o mint que não é USDC em pares com USDC e o mint base da pool nos
@@ -43,6 +43,56 @@ com fixtures sintéticas, sem credenciais ou consultas externas.
 O servidor local valida os bytes canônicos do mesmo JSON e confere o digest
 exibido antes de gerar o PDF. O PDF registra o SHA-256 do objeto de evidência
 JSON. Confirmar a autenticidade da transação exige validação independente.
+
+## Controle de exportações públicas
+
+`PUBLIC_COINGECKO_EXPORTS` é lida no ambiente do processo na inicialização.
+Use `false` para pausar os downloads. Esse é o padrão quando a variável
+está ausente e o valor do Blueprint. Use `true` para restabelecer os
+downloads JSON e PDF após confirmar a autorização aplicável. Valores
+diferentes de `true` e `false` impedem a inicialização. Aplique a mudança no
+ambiente e reinicie todos os processos que servem a aplicação. O Render pode
+reaplicar o valor do Blueprint quando ele for sincronizado.
+
+Com a variável em `false`, `POST /api/pdf` retorna HTTP 403. `POST /api/analyze`
+retorna os campos usados pela tela, incluindo o fechamento histórico, sem
+candle OHLCV bruto, endpoints de proveniência, digest ou arquivos canônicos.
+A regra se aplica ao HTTP 200 de uma perna e ao HTTP 409 com seleção de pool.
+`POST /api/verify` continua aceitando evidências v1 e v2 já emitidas, e a
+verificação por linha de comando funciona offline. O controle não revoga cópias
+já baixadas nem impede que alguém copie os valores visíveis na tela.
+
+### Termos e privacidade da instância
+
+A interface oferece acesso aos [Termos de Uso e Aviso de Privacidade](terms.html)
+em `/terms` e exige a marcação explícita da caixa de aceite antes da análise.
+O servidor exige `accept_terms: true` e `terms_version: "1"` no JSON de
+`POST /api/analyze`, além da assinatura. Aceite ausente ou de versão diferente
+retorna HTTP 403 antes de consultar os provedores. A versão exibida na página
+é a mesma usada na validação do servidor. Ao revisar os termos, atualize
+`TERMS_VERSION` em `scripts/web_mvp.py`. O aceite acompanha cada análise,
+sem cookie ou histórico de aceites no aplicativo. A verificação de arquivos
+existentes continua disponível sem essa etapa. A seção 7.1 dos
+[API Terms da CoinGecko](https://www.coingecko.com/en/api_terms) exige termos
+vinculantes para usuários externos e política de privacidade acessível.
+
+Configure `PROJECT_CONTACT_EMAIL` com o endereço público do projeto que
+recebe solicitações privadas de suporte e privacidade. Sem um endereço válido,
+o aviso informa que a instância ainda carece de contato. Em
+`SOLANA_RPC_PRIVACY_NOTICE`, informe o nome do provedor realmente contratado,
+o endereço público da política de privacidade e as condições verificadas de
+processamento, retenção e transferências aplicáveis à instância. Os dois campos
+são publicados no aviso. Mantenha endpoints privados e credenciais em
+`SOLANA_RPC_URL` e nas demais variáveis de segredos. Essas configurações são
+lidas no ambiente do processo ao iniciar o servidor.
+
+O aviso distingue o processamento em memória do LexChain das políticas dos
+provedores. Confira o plano e a região do workspace Render e eventuais fluxos
+de logs da borda para aplicar os prazos documentados ao ambiente real.
+
+Confirme separadamente os direitos de exibição pública e de distribuição
+dos dados nas exportações. A atribuição e a pausa nos downloads não concedem
+esses direitos. [Licenciamento CoinGecko](https://support.coingecko.com/articles/1043089972-what-are-the-differences-between-commercial-and-custom-licenses)
 
 ## Requisitos para publicação
 
@@ -85,14 +135,19 @@ JSON. Confirmar a autenticidade da transação exige validação independente.
 - Antes de abrir o acesso, confira se o plano CoinGecko autoriza a exibição
   pública, cobre os endpoints históricos usados e mantém a atribuição visível.
   Em homologação, valide com credenciais segregadas o exemplo SAMO/USDC,
-  a seleção de pool, os downloads JSON/PDF e o comportamento dos limites na
-  borda. A suíte local usa fixtures e a cotação depende da cobertura atual.
+  a seleção de pool, a pausa dos downloads, a verificação de arquivos existentes
+  e os limites na borda. Valide downloads JSON/PDF em instância autorizada.
+  A suíte local usa fixtures e a cotação depende da cobertura atual.
 
 ## Render
 
 O [Blueprint](../render.yaml) usa a raiz do repositório, uma instância
-`0.5c-512mb` (plano pago) e deploy automático por commit desativado. O
+Render Free (`plan: free`) e deploy automático por commit desativado. O
 backend usa apenas a biblioteca padrão, portanto o build roda a suíte local.
+Após 15 minutos sem tráfego, o Render suspende a instância. A primeira
+requisição após a suspensão pode levar cerca de um minuto para abrir a demo.
+O sistema de arquivos é efêmero e a disponibilidade depende da cota mensal
+do workspace. [Limitações do Render Free](https://render.com/docs/free#free-web-services)
 
 | Configuração | Valor |
 | --- | --- |
@@ -102,6 +157,9 @@ backend usa apenas a biblioteca padrão, portanto o build roda a suíte local.
 | `PORT`, `RENDER` | Preenchidas pelo Render |
 | `PYTHON_VERSION` | `3.14.10` |
 | `COINGECKO_RPM` | `60` como limite inicial por processo para homologação |
+| `PUBLIC_COINGECKO_EXPORTS` | `false` no Blueprint. `true` reativa os downloads após autorização. |
+| `PROJECT_CONTACT_EMAIL` | Endereço público do projeto para contato privado. |
+| `SOLANA_RPC_PRIVACY_NOTICE` | Informações públicas verificadas do provedor RPC contratado. |
 | `COINGECKO_PRO_API_KEY` | Chave Pro inserida em Environment |
 | `SOLANA_RPC_URL` | URL HTTPS do RPC Solana mainnet inserida em Environment |
 

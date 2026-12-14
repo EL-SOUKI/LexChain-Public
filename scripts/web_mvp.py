@@ -2,6 +2,7 @@
 
 import argparse
 from collections import deque
+from html import escape
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 from math import ceil
@@ -27,6 +28,7 @@ else:
 WEB = Path(__file__).resolve().parents[1] / "web"
 ASSETS = {
     "/": ("index.html", "text/html"),
+    "/terms": ("terms.html", "text/html"),
     "/style.css": ("style.css", "text/css"),
     "/app.js": ("app.js", "text/javascript"),
 }
@@ -35,6 +37,7 @@ MAX_EVIDENCE = 64 * 1024
 MAX_ANALYSIS_BODY = 512
 ANALYSIS_TIMEOUT = 25
 BODY_TIMEOUT = 5
+TERMS_VERSION = "1"
 BASE58 = "123456789ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz"
 
 
@@ -257,11 +260,42 @@ def discover(signature, *, cg, rpc):
     return reports[0]
 
 
-def request_handler(analyze):
+def analysis_view(report):
+    """Seleciona os dados da tela sem expor o artefato canônico nem o OHLCV."""
+    evidence = report["evidencia"]
+    estimates = evidence["estimativas"]
+    limits = evidence["limitacoes"]
+    coverage = limits["cobertura_horaria"]
+    view = {
+        "fatos_on_chain": evidence["fatos_on_chain"],
+        "estimativas": {key: estimates[key] for key in (
+            "estimativa_usd", "preco_historico_usd", "candle_fim", "defasagem_s",
+        )},
+        "limitacoes": {
+            "cotacao_status": limits["cotacao_status"],
+            "mints_com_contas_ambiguas": limits["mints_com_contas_ambiguas"],
+            "cobertura_horaria": None if coverage is None else {key: coverage[key] for key in (
+                "n", "primeiro_inicio", "ultimo_inicio", "intervalos_sem_candle_elegivel",
+            )},
+        },
+    }
+    if "escopo" in evidence:
+        view["escopo"] = {"outras_pools_corroboradas": evidence["escopo"]["outras_pools_corroboradas"]}
+    return {"evidencia": view}
+
+
+def request_handler(analyze, *, public_exports=False):
     analysis_slots = BoundedSemaphore(2)
     analysis_budget = RequestBudget(12)
     file_budget = RequestBudget(60)
     behind_render = os.environ.get("RENDER") == "true"
+    contact = os.environ.get("PROJECT_CONTACT_EMAIL", "").strip()
+    contact_html = "This instance has not published a project contact."
+    if len(contact) <= 254 and re.fullmatch(r"[A-Za-z0-9._+\-]+@[A-Za-z0-9\-]+(?:\.[A-Za-z0-9\-]+)+", contact):
+        contact_html = f'<a href="mailto:{contact}">{contact}</a>'
+    rpc_privacy = os.environ.get("SOLANA_RPC_PRIVACY_NOTICE", "").strip()
+    if not rpc_privacy:
+        rpc_privacy = "This instance has not published its Solana RPC provider’s privacy details."
 
     class Handler(BaseHTTPRequestHandler):
         server_version = "LexChain"
@@ -327,11 +361,21 @@ def request_handler(analyze):
                 self.message(404, {"message": "Page unavailable."})
                 return
             name, mime = asset
-            self.send_data(200, (WEB / name).read_bytes(), mime)
+            if mime == "text/html":
+                page = (WEB / name).read_text(encoding="utf-8").replace("{{TERMS_VERSION}}", TERMS_VERSION)
+                if self.path == "/terms":
+                    page = page.replace("{{PROJECT_CONTACT}}", contact_html).replace(
+                        "{{RPC_PRIVACY_NOTICE}}", escape(rpc_privacy))
+                self.send_data(200, page.encode("utf-8"), mime)
+            else:
+                self.send_data(200, (WEB / name).read_bytes(), mime)
 
         def do_POST(self):
             if self.path not in ("/api/analyze", "/api/verify", "/api/pdf"):
                 self.message(404, {"message": "Endpoint unavailable."})
+                return
+            if self.path == "/api/pdf" and not public_exports:
+                self.message(403, {"message": "Public report downloads are paused."})
                 return
             if (len(self.headers.get_all("Content-Type", [])) != 1
                     or self.headers.get_content_type() != "application/json"
@@ -389,13 +433,19 @@ def request_handler(analyze):
         def analyze_request(self, data):
             try:
                 payload = read_json(data)
-                if not isinstance(payload, dict) or payload.keys() != {"signature"}:
+                if not isinstance(payload, dict) or payload.keys() - {"signature", "accept_terms", "terms_version"}:
                     raise ValueError
                 signature = payload["signature"]
                 if not valid_signature(signature):
                     raise ValueError
             except (ValueError, TypeError, KeyError, RecursionError):
                 self.message(400, {"message": "Enter a valid base58 Solana transaction signature."})
+                return
+            if payload.get("accept_terms") is not True or payload.get("terms_version") != TERMS_VERSION:
+                self.message(403, {
+                    "message": "Reload the page and accept the current Terms of Use before analyzing.",
+                    "terms_version": TERMS_VERSION,
+                })
                 return
             if not analysis_slots.acquire(blocking=False):
                 self.message(503, {"message": "Analysis is busy. Try again shortly."}, retry_after=1)
@@ -404,15 +454,19 @@ def request_handler(analyze):
                 report = analyze(signature)
             except PoolSelectionRequired as exc:
                 reports = [read_json(report) for report in exc.reports]
-                self.message(409, {
+                response = {
                     "scope": "pool_leg",
                     "message": "Multiple pool legs were corroborated. Select a pool to inspect its movements.",
-                    "pools": reports,
-                    "downloads": {
+                }
+                if public_exports:
+                    response["pools"] = reports
+                    response["downloads"] = {
                         report["evidencia"]["fatos_on_chain"]["pool"]: data.decode("utf-8")
                         for report, data in zip(reports, exc.reports)
-                    },
-                })
+                    }
+                else:
+                    response["pools"] = [analysis_view(report) for report in reports]
+                self.message(409, response)
             except Unavailable as exc:
                 self.message(404, {"message": str(exc)})
             except ProviderBusy as exc:
@@ -425,7 +479,10 @@ def request_handler(analyze):
             except Exception:
                 self.message(500, {"message": "Analysis could not be completed."})
             else:
-                self.send_data(200, report)
+                if public_exports:
+                    self.send_data(200, report)
+                else:
+                    self.message(200, analysis_view(read_json(report)))
             finally:
                 analysis_slots.release()
 
@@ -459,7 +516,7 @@ class WebServer(ThreadingHTTPServer):
         pass
 
 
-def build_server(host, port, analyze=None, *, coingecko_rpm=120):
+def build_server(host, port, analyze=None, *, coingecko_rpm=120, public_exports=False):
     if coingecko_rpm < 1:
         raise ValueError("CoinGecko requests per minute must be positive")
     if analyze is None:
@@ -467,7 +524,7 @@ def build_server(host, port, analyze=None, *, coingecko_rpm=120):
 
         def analyze(signature):
             return live_analysis(signature, coingecko_budget=coingecko_budget)
-    return WebServer((host, port), request_handler(analyze))
+    return WebServer((host, port), request_handler(analyze, public_exports=public_exports))
 
 
 def main():
@@ -485,6 +542,9 @@ def main():
                else int(os.environ.get("COINGECKO_RPM", "120")))
     except ValueError:
         parser.error("COINGECKO_RPM precisa ser um inteiro")
+    public_exports = os.environ.get("PUBLIC_COINGECKO_EXPORTS", "false")
+    if public_exports not in ("false", "true"):
+        parser.error("PUBLIC_COINGECKO_EXPORTS precisa ser true ou false")
     behind_render = os.environ.get("RENDER") == "true"
     if not 0 <= port <= 65535 or (behind_render and port == 0):
         parser.error("porta fora do intervalo permitido")
@@ -495,7 +555,7 @@ def main():
             provider_settings()
         except ProviderError:
             parser.error("revise COINGECKO_PRO_API_KEY e SOLANA_RPC_URL (HTTPS)")
-    with build_server(args.host, port, coingecko_rpm=rpm) as server:
+    with build_server(args.host, port, coingecko_rpm=rpm, public_exports=public_exports == "true") as server:
         print(f"LexChain · http://{args.host}:{server.server_port}", flush=True)
         try:
             server.serve_forever()

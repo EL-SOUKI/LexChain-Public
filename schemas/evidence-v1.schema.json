@@ -110,6 +110,15 @@
           "type": "object",
           "required": ["transacao", "trade", "cotacao"],
           "properties": {
+            "atribuicao_coingecko": {
+              "type": "object",
+              "required": ["texto", "url"],
+              "properties": {
+                "texto": {"enum": ["Powered by CoinGecko API"]},
+                "url": {"enum": ["https://www.coingecko.com/en/api"]}
+              },
+              "additionalProperties": false
+            },
             "transacao": {
               "type": "object",
               "required": ["provedor", "metodo", "opcoes"],

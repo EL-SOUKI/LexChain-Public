@@ -11,6 +11,7 @@ import re
 import sys
 
 SCHEMA_PATH = Path(__file__).resolve().parents[1] / "schemas" / "evidence-v1.schema.json"
+COINGECKO_ATTRIBUTION = {"texto": "Powered by CoinGecko API", "url": "https://www.coingecko.com/en/api"}
 JSON_TYPES = {dict: "object", list: "array", str: "string", int: "integer", type(None): "null"}
 
 
@@ -71,8 +72,8 @@ def _validate(value, rule, path, legacy_schema):
                 raise ValueError(f"{path}.{key}: campo obrigatório ausente")
         if value.keys() - properties.keys():
             raise ValueError(f"{path}: campo desconhecido")
-        for key, child in properties.items():
-            _validate(value[key], child, f"{path}.{key}", legacy_schema)
+        for key, child in value.items():
+            _validate(child, properties[key], f"{path}.{key}", legacy_schema)
     elif isinstance(value, list):
         if not rule["minItems"] <= len(value) <= rule.get("maxItems", len(value)):
             raise ValueError(f"{path}: tamanho inválido")

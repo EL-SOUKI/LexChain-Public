@@ -3,14 +3,16 @@
 from textwrap import wrap
 
 if __package__:
-    from .verify_evidence import read_json, verify_evidence
+    from .verify_evidence import COINGECKO_ATTRIBUTION, read_json, verify_evidence
 else:
-    from verify_evidence import read_json, verify_evidence
+    from verify_evidence import COINGECKO_ATTRIBUTION, read_json, verify_evidence
 
 # A4, com fontes padrão do PDF. Courier 9 usa 5,4 pontos por caractere.
 WIDTH, HEIGHT = 595, 842
 MARGIN = 48
 COLUMNS = 91
+HISTORICAL_ESTIMATE = "Historical estimate"
+CREDIT_SIZE = 10
 QUOTE_STATUS = {
     "estimada": "The estimate uses a traded candle closed before the event; it is a historical valuation.",
     "sem_candle": "No eligible traded candle closed within the 24-hour lookback.",
@@ -51,7 +53,7 @@ def _report(evidence, digest):
             ("Token decimals", side["decimals"]),
             ("Matching SPL account indices", ", ".join(map(str, side["indices_correspondentes"]))),
         ]
-    yield "Historical estimate", [
+    yield HISTORICAL_ESTIMATE, [
         ("Estimated pool-leg value (USD)", estimates["estimativa_usd"]),
         ("Historical close per token (USD)", estimates["preco_historico_usd"]),
         ("Candle closed (Unix seconds, UTC)", estimates["candle_fim"]),
@@ -97,31 +99,38 @@ def _text(value, x, y, font="F1", size=10, color="0.09 0.17 0.14"):
 
 
 def _layout(sections):
-    pages = [[]]
+    body, credit_positions = [], []
+    pages = [(body, credit_positions)]
     y = 732
 
     def start_page():
-        nonlocal y
-        pages.append([])
+        nonlocal body, credit_positions, y
+        body, credit_positions = [], []
+        pages.append((body, credit_positions))
         y = 732
 
     for heading, fields in sections:
-        if y < 112:
+        show_credit = heading == HISTORICAL_ESTIMATE
+        if y < (126 if show_credit else 112):
             start_page()
-        pages[-1].append(_text(heading, MARGIN, y, "F2", 13, "0.13 0.35 0.26"))
+        body.append(_text(heading, MARGIN, y, "F2", 13, "0.13 0.35 0.26"))
         y -= 19
+        if show_credit:
+            body.append(_text(COINGECKO_ATTRIBUTION["texto"], MARGIN, y, "F3", CREDIT_SIZE, "0.13 0.35 0.26"))
+            credit_positions.append(y)
+            y -= 14
         for label, value in fields:
             if y < 83:
                 start_page()
-            pages[-1].append(_text(label, MARGIN, y, "F2", 9))
+            body.append(_text(label, MARGIN, y, "F2", 9))
             y -= 12
             for paragraph in str(value if value is not None else "Unavailable").split("\n"):
                 for line in wrap(paragraph, COLUMNS, break_on_hyphens=False):
                     if y < 61:
                         start_page()
-                        pages[-1].append(_text(label + " (continued)", MARGIN, y, "F2", 9))
+                        body.append(_text(label + " (continued)", MARGIN, y, "F2", 9))
                         y -= 12
-                    pages[-1].append(_text(line, MARGIN + 3, y, "F3", 9))
+                    body.append(_text(line, MARGIN + 3, y, "F3", 9))
                     y -= 12
             y -= 1
         y -= 12
@@ -137,7 +146,8 @@ def _encode_pdf(pages):
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica-Bold >>",
         b"<< /Type /Font /Subtype /Type1 /BaseFont /Courier >>",
     ]
-    for index, body in enumerate(pages, 1):
+    annotations = []
+    for index, (body, credit_positions) in enumerate(pages, 1):
         stream = "\n".join([
             "0.07 0.17 0.14 rg 0 760 595 82 re f",
             _text("LEXCHAIN", MARGIN, 811, "F2", 11, "0.73 0.89 0.79"),
@@ -147,13 +157,24 @@ def _encode_pdf(pages):
             _text("LexChain | Selected pool leg", MARGIN, 32, "F1", 9),
             _text(f"Page {index} / {len(pages)}", 476, 32, "F1", 9),
         ]).encode("ascii")
+        links = []
+        for y in credit_positions:
+            links.append(f"{6 + 2 * len(pages) + len(annotations)} 0 R")
+            right = MARGIN + len(COINGECKO_ATTRIBUTION["texto"]) * CREDIT_SIZE * 0.6
+            annotations.append(
+                (f"<< /Type /Annot /Subtype /Link /Rect [{MARGIN} {y - 2} {right:.1f} {y + 8}] "
+                 f"/Border [0 0 1] /BS << /W 1 /S /U >> /C [0.13 0.35 0.26] "
+                 f"/A << /S /URI /URI ({COINGECKO_ATTRIBUTION['url']}) >> >>").encode("ascii")
+            )
+        annots = f" /Annots [{' '.join(links)}]" if links else ""
         objects.append(
             f"<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {WIDTH} {HEIGHT}] "
             f"/Resources << /Font << /F1 3 0 R /F2 4 0 R /F3 5 0 R >> >> "
-            f"/Contents {7 + 2 * (index - 1)} 0 R >>".encode("ascii")
+            f"/Contents {7 + 2 * (index - 1)} 0 R{annots} >>".encode("ascii")
         )
         objects.append(f"<< /Length {len(stream)} >>\nstream\n".encode("ascii")
                        + stream + b"\nendstream")
+    objects.extend(annotations)
 
     pdf = bytearray(b"%PDF-1.4\n")
     offsets = []

@@ -8,9 +8,9 @@ import re
 import sys
 
 if __package__:
-    from .verify_evidence import SCHEMA_PATH, canonical_json, read_json, verify_evidence
+    from .verify_evidence import COINGECKO_ATTRIBUTION, SCHEMA_PATH, canonical_json, read_json, verify_evidence
 else:
-    from verify_evidence import SCHEMA_PATH, canonical_json, read_json, verify_evidence
+    from verify_evidence import COINGECKO_ATTRIBUTION, SCHEMA_PATH, canonical_json, read_json, verify_evidence
 
 
 def _decimal_text(value):
@@ -79,7 +79,10 @@ def export_evidence(analysis, *, other_pools=None):
                     side["mint"] for side in amounts if side["conta_ambigua"]
                 ),
             },
-            "proveniencia": analysis["proveniencia"],
+            "proveniencia": {
+                **analysis["proveniencia"],
+                "atribuicao_coingecko": COINGECKO_ATTRIBUTION,
+            },
         }
         if other_pools is not None:
             evidence["versao_schema"] = 2
